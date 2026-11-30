@@ -137,7 +137,7 @@ test('repo manifest JSON validates and matches the bundled fallback catalog', as
     const manifestPath = new URL(`../${DEFAULT_EXTENSION_CATALOG_PATH}`, import.meta.url);
     const raw = await readFile(manifestPath, 'utf8');
     const parsed = parseExtensionManifest(raw, { manifestUrl: DEFAULT_EXTENSION_MANIFEST_URL });
-    assert.equal(parsed.extensions.length, 3);
+    assert.equal(parsed.extensions.length, 5);
     assert.deepEqual(parsed.warnings, []);
 
     const temp = parsed.extensions.find((x) => x.id === 'st-lpe-temporary-npcs');
@@ -168,12 +168,34 @@ test('repo manifest JSON validates and matches the bundled fallback catalog', as
     assert.match(creator.summary, /AI Review & Improvement/);
     assert.equal(creator.license, 'CC BY-NC 4.0');
 
+    const customPanel = parsed.extensions.find((x) => x.id === 'st-lpe-custom-panel');
+    assert.ok(customPanel);
+    assert.equal(customPanel.name, 'LPE Custom Panel');
+    assert.equal(customPanel.version, '0.1.0');
+    assert.equal(customPanel.author, '250000000001');
+    assert.equal(customPanel.repoUrl, 'https://github.com/250000000001/ST-LPE-Custom-Panel');
+    assert.equal(customPanel.homepage, 'https://github.com/250000000001/ST-LPE-Custom-Panel');
+    assert.equal(customPanel.category, 'interface');
+    assert.ok(customPanel.tags.includes('trackers'));
+    assert.match(customPanel.summary, /panel/i);
+
+    const rpg = parsed.extensions.find((x) => x.id === 'st-lpe-rpg');
+    assert.ok(rpg);
+    assert.equal(rpg.name, 'ST-LPE-RPG');
+    assert.equal(rpg.version, '0.2.0');
+    assert.equal(rpg.author, '250000000001');
+    assert.equal(rpg.repoUrl, 'https://github.com/250000000001/ST-LPE-RPG');
+    assert.equal(rpg.homepage, 'https://github.com/250000000001/ST-LPE-RPG');
+    assert.equal(rpg.category, 'systems');
+    assert.ok(rpg.tags.includes('progression'));
+    assert.match(rpg.summary, /inventory/i);
+
     const bundled = getBundledExtensionManifest({ manifestUrl: DEFAULT_EXTENSION_MANIFEST_URL });
     assert.deepEqual(
         bundled.extensions.map((x) => [x.id, x.repoUrl]),
         parsed.extensions.map((x) => [x.id, x.repoUrl]),
     );
-    assert.equal(BUNDLED_EXTENSION_CATALOG.extensions.length, 3);
+    assert.equal(BUNDLED_EXTENSION_CATALOG.extensions.length, 5);
 });
 
 test('extension entries merge catalog and installed state with offline fallback', () => {
@@ -273,13 +295,13 @@ test('extension manager installs, toggles, removes, and survives an unreachable 
     });
 
     const before = mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-    assert.equal(before.counts.total, 3);
-    assert.equal(before.counts.availableCount, 3);
+    assert.equal(before.counts.total, 5);
+    assert.equal(before.counts.availableCount, 5);
 
     const fallback = await mgr.refreshCatalog();
     assert.equal(fallback.fallback, true);
     assert.match(fallback.fallbackReason, /network down/);
-    assert.equal(fallback.extensions.length, 3);
+    assert.equal(fallback.extensions.length, 5);
     assert.equal(settings.extensionLibrary.cachedManifest.fallback, true);
 
     const entry = parseExtensionManifest(SAMPLE_CATALOG).extensions[0];
@@ -332,16 +354,16 @@ test('extension manager falls back to bundled catalog on HTTP 404 and supports i
     assert.equal(fetches, 1);
     assert.equal(parsed.fallback, true);
     assert.match(parsed.fallbackReason, /HTTP 404/);
-    assert.equal(parsed.extensions.length, 3);
+    assert.equal(parsed.extensions.length, 5);
     assert.deepEqual(
         parsed.extensions.map((x) => x.id),
-        ['st-lpe-temporary-npcs', 'st-lpe-dynamic-memory', 'st-lpe-creator-studio'],
+        ['st-lpe-temporary-npcs', 'st-lpe-dynamic-memory', 'st-lpe-creator-studio', 'st-lpe-custom-panel', 'st-lpe-rpg'],
     );
     assert.equal(settings.extensionLibrary.cachedManifest.fallback, true);
 
     const available = mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-    assert.equal(available.counts.total, 3);
-    assert.equal(available.counts.availableCount, 3);
+    assert.equal(available.counts.total, 5);
+    assert.equal(available.counts.availableCount, 5);
 
     const installed = mgr.installExtension('st-lpe-temporary-npcs');
     assert.equal(installed.ok, true);
