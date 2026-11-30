@@ -75,6 +75,12 @@ import {
     DEFAULT_EXTENSION_MANIFEST_URL,
     createExtensionLibraryManager,
 } from './extensionLibrary.js';
+import {
+    syncActiveChatPreset,
+    formatPresetSyncStatus,
+    PRESET_SYNC_BUTTON_ID,
+    PRESET_SYNC_STATUS_ID,
+} from './presetSync.js';
 
 const FAB_POS_KEY = 'lpe_fab_pos';
 const LEGACY_FAB_POS_KEY = 'vexa_state_engine_fab_pos';
@@ -309,6 +315,7 @@ export function createLpeAppPopup({
     onResetChat,
     onCleanLastRefusal,
     onRetryToggleChanged,
+    onUpdatePreset,
     onAlignHudThemes,
     onSettingsChanged,
     onStateSaved,
@@ -369,6 +376,8 @@ export function createLpeAppPopup({
     let apiKeyVisible = false;
     let fabDragBound = false;
     let railDrawerRestoredOnce = false;
+    let presetSyncBusy = false;
+    let presetSyncStatus = { tone: 'idle', text: 'Preset sync ready.' };
     let fallbackLibMgr = null;
     let fallbackExtMgr = null;
     const modelLibraryUi = {
@@ -604,6 +613,91 @@ export function createLpeAppPopup({
         if (retryChanged) onRetryToggleChanged?.();
         onSettingsChanged?.();
         syncChrome();
+    }
+
+    function defaultUpdatePreset() {
+        const ctxGetter = typeof getContextSafe === 'function'
+            ? getContextSafe
+            : () => {
+                try {
+                    return window.SillyTavern?.getContext?.() || {};
+                } catch {
+                    return {};
+                }
+            };
+        return syncActiveChatPreset({
+            getContextSafe: ctxGetter,
+            saveSettings,
+            settings: getSettings(),
+        });
+    }
+
+    function renderPresetSyncStatus() {
+        const $status = $(`#${PRESET_SYNC_STATUS_ID}`);
+        if (!$status.length) return;
+        $status.text(presetSyncStatus.text)
+            .attr({ 'data-tone': presetSyncStatus.tone, title: presetSyncStatus.text });
+    }
+
+    function syncPresetButton() {
+        const $btn = $(`#${PRESET_SYNC_BUTTON_ID}`);
+        if (!$btn.length) return;
+        $btn.prop('disabled', presetSyncBusy)
+            .attr('aria-busy', String(presetSyncBusy))
+            .toggleClass('is-busy', presetSyncBusy);
+    }
+
+    async function runPresetSync() {
+        if (presetSyncBusy) return presetSyncStatus;
+        presetSyncBusy = true;
+        presetSyncStatus = { tone: 'busy', text: 'Updating…' };
+        syncPresetButton();
+        renderPresetSyncStatus();
+
+        let result;
+        try {
+            result = onUpdatePreset
+                ? await onUpdatePreset()
+                : await defaultUpdatePreset();
+        } catch (error) {
+            result = {
+                ok: false,
+                code: 'error',
+                message: String(error?.message || error || 'Unknown preset sync error.'),
+            };
+        }
+        if (!result || typeof result !== 'object') {
+            result = { ok: false, code: 'error', message: 'Preset sync returned no result.' };
+        }
+        if (!result.timestamp) result.timestamp = new Date().toISOString();
+
+        if (result.ok) {
+            presetSyncStatus = { tone: 'ok', text: formatPresetSyncStatus(result) };
+            const details = result.changed?.length
+                ? `${result.changed.length} toggle${result.changed.length === 1 ? '' : 's'} synced`
+                : 'already up to date';
+            window.toastr?.success?.(`Preset updated · ${details}.`, 'Lapis Philosophorum Engine (LPE)');
+        } else {
+            const tone = ['no-preset', 'mismatch', 'no-entries'].includes(result.code) ? 'warn' : 'error';
+            presetSyncStatus = { tone, text: formatPresetSyncStatus(result) };
+            window.toastr?.warning?.(
+                `Preset not updated: ${result.message || 'unknown error'}. Press Update Preset to retry.`,
+                'Lapis Philosophorum Engine (LPE)',
+            );
+        }
+
+        presetSyncBusy = false;
+        syncPresetButton();
+        renderPresetSyncStatus();
+        syncChrome();
+        if (result.ok) {
+            try {
+                onSettingsChanged?.();
+            } catch {
+                // Keep the bounded status even if an external HUD hook fails.
+            }
+        }
+        return result;
     }
 
     function activeUserName() {
@@ -961,6 +1055,9 @@ export function createLpeAppPopup({
                                             <span id="lpe_app_worker_lbl">Working</span>
                                             <button type="button" id="lpe_app_stop_btn" class="lpe-mini-stop" title="Stop worker"><i class="fa-solid fa-stop"></i></button>
                                         </div>
+                                        <button type="button" id="${PRESET_SYNC_BUTTON_ID}" class="lpe-app-btn secondary" title="Sync LPE's Magnum Opus preset &amp; toggle defaults to the active SillyTavern chat-completion preset">
+                                            <i class="fa-solid fa-cloud-arrow-down"></i> <span>Update Preset</span>
+                                        </button>
                                         <button type="button" id="lpe_app_power" class="lpe-app-btn secondary" title="Toggle Lapis Philosophorum Engine on/off">
                                             <i class="fa-solid fa-power-off"></i> <span>On</span>
                                         </button>
@@ -975,6 +1072,7 @@ export function createLpeAppPopup({
                                 <div class="lpe-hero-meta">
                                     <div class="lpe-hero-kicker" id="lpe_hero_kicker">LAPIS PHILOSOPHORUM ENGINE</div>
                                     <h2 class="lpe-hero-name" id="lpe_hero_name">Lapis Philosophorum Engine (LPE)</h2>
+                                    <div id="${PRESET_SYNC_STATUS_ID}" class="lpe-preset-status" role="status" aria-live="polite" data-tone="idle">Preset sync ready.</div>
                                 </div>
                             </header>
                             <div class="lpe-app-stage" id="lpe_app_stage"></div>
@@ -1057,6 +1155,7 @@ export function createLpeAppPopup({
             onRereadLast?.();
             syncChrome();
         });
+        $overlay.on('click.lpeApp', `#${PRESET_SYNC_BUTTON_ID}`, () => runPresetSync());
         $overlay.on('click.lpeApp', '#lpe_app_stop_btn', (e) => {
             e.stopPropagation();
             workerClient?.stopAll?.();
@@ -1214,6 +1313,9 @@ export function createLpeAppPopup({
         if ($tok.length) {
             $tok.html(`<i class="fa-solid fa-microchip"></i> <span class="lpe-tabular">~${tok} tok · ct:${esc(ct)}</span>`);
         }
+
+        syncPresetButton();
+        renderPresetSyncStatus();
     }
 
     function open({ tab = null, sub = null, seq = null, mesId = null, charName = null, castMode: nextCastMode = null } = {}) {
@@ -5033,6 +5135,8 @@ export function createLpeAppPopup({
         isDrawerOpen,
         refresh,
         syncChrome,
+        updatePreset: runPresetSync,
+        getPresetSyncStatus: () => ({ ...presetSyncStatus, busy: presetSyncBusy }),
     };
 }
 

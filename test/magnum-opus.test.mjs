@@ -6,6 +6,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { transformPromptMessages } from '../src/promptInjector.js';
+import {
+    LPE_PRESET_TOGGLE_SPECS,
+    applyPresetToggleDefaults,
+    formatPresetSyncStatus,
+    resolveActiveChatPreset,
+    syncActiveChatPreset,
+} from '../src/presetSync.js';
 
 const presetDir = path.resolve(import.meta.dirname, '../Presets');
 const archive = path.join(presetDir, 'archive/Magnum_Opus_v1.1_Pre_LPE_Upgrade.json');
@@ -161,4 +168,155 @@ test('a truncated historical receipt leaves subsequent prose and user instructio
     transformPromptMessages(messages, { enabled: true, presetName: 'Magnum Opus' });
     assert.deepEqual(messages.map(m => m.content.trim()), [damaged, damaged, 'The bell rang.']);
     assert.equal(render(damaged, 'promptOnly').trim(), 'The bell rang.');
+});
+
+function makePresetContext(overrides = {}) {
+    const prompts = structuredClone(preset.prompts);
+    const promptOrder = structuredClone(preset.prompt_order);
+    let saves = 0;
+    const manager = {
+        getSelectedPresetName: () => 'Magnum Opus',
+        savePreset: async () => { saves++; },
+    };
+    const ctx = {
+        chatCompletionSettings: {
+            preset_settings_openai: 'Magnum Opus',
+            prompts,
+            prompt_order: promptOrder,
+        },
+        getPresetManager: () => manager,
+    };
+    return { ctx, prompts, promptOrder, manager, saves: () => saves, ...overrides };
+}
+
+function byId(prompts, identifier) {
+    return prompts.find((p) => p.identifier === identifier);
+}
+
+test('preset sync applies LPE defaults to the active Magnum Opus prompts and prompt order', async () => {
+    const { ctx, prompts, promptOrder, saves } = makePresetContext();
+    byId(prompts, 'lpe-choices').enabled = false;
+    byId(prompts, '2fb5183a-45a2-48c0-8f89-43170fda5a26').enabled = false;
+    byId(prompts, 'lpe-patch-gemini').enabled = false;
+    byId(prompts, '01a1d1f7-6958-7000-b6d4-d0233d13999e').enabled = true;
+
+    const result = await syncActiveChatPreset({
+        getContextSafe: () => ctx,
+        saveSettings: () => {},
+        settings: { choicesEnabled: true, presetModelPatch: 'gemini' },
+        persist: true,
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.code, 'updated');
+    assert.ok(result.changed.some((c) => c.key === 'three-choices'));
+    assert.equal(byId(prompts, 'lpe-choices').enabled, true);
+    assert.equal(byId(prompts, '2fb5183a-45a2-48c0-8f89-43170fda5a26').enabled, true);
+    assert.equal(byId(prompts, 'lpe-patch-gemini').enabled, true);
+    assert.equal(byId(prompts, '01a1d1f7-6958-7000-b6d4-d0233d13999e').enabled, false);
+    assert.equal(byId(prompts, 'lpe-patch-glm').enabled, false);
+    const orderChoices = promptOrder[0].order.find((o) => o.identifier === 'lpe-choices');
+    assert.equal(orderChoices.enabled, true);
+    assert.equal(saves(), 1);
+    assert.match(formatPresetSyncStatus(result), /Preset updated/);
+    assert.match(result.timestamp, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test('preset sync respects LPE choices off and model patch overrides without touching unrelated entries', async () => {
+    const { ctx, prompts } = makePresetContext();
+    const unrelated = prompts.find((p) => p.name === 'Banned Vocab');
+    const before = unrelated.enabled;
+    const result = await syncActiveChatPreset({
+        getContextSafe: () => ctx,
+        saveSettings: () => {},
+        settings: { choicesEnabled: false, presetModelPatch: 'deepseek' },
+        presetDefaults: preset,
+        persist: false,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(byId(prompts, 'lpe-choices').enabled, false);
+    assert.equal(byId(prompts, 'lpe-patch-deepseek').enabled, true);
+    assert.equal(byId(prompts, 'lpe-patch-gemini').enabled, false);
+    assert.equal(unrelated.enabled, before);
+});
+
+test('preset sync safely no-ops when no preset, a mismatch, or no managed entries is active', async () => {
+    const empty = await syncActiveChatPreset({ getContextSafe: () => ({}), saveSettings: () => {} });
+    assert.equal(empty.ok, false);
+    assert.equal(empty.code, 'no-preset');
+    assert.match(formatPresetSyncStatus(empty), /Preset not updated/);
+
+    const mismatch = await syncActiveChatPreset({
+        getContextSafe: () => ({
+            chatCompletionSettings: { preset_settings_openai: 'Creative Writing', prompts: [{ identifier: 'x', name: 'Unrelated', enabled: true }] },
+        }),
+        saveSettings: () => {},
+    });
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.code, 'mismatch');
+    assert.equal(mismatch.changed.length, 0);
+
+    const renamedButCompatible = await syncActiveChatPreset({
+        getContextSafe: () => ({
+            chatCompletionSettings: { preset_settings_openai: 'My Renamed Preset', prompts: [{ identifier: 'lpe-choices', name: 'Three Choices', enabled: false }] },
+        }),
+        saveSettings: () => {},
+    });
+    assert.equal(renamedButCompatible.ok, true);
+    assert.equal(renamedButCompatible.changed.length, 1);
+
+    const noEntries = await syncActiveChatPreset({
+        getContextSafe: () => ({
+            chatCompletionSettings: { preset_settings_openai: 'Magnum Opus', prompts: [{ identifier: 'x', name: 'Unrelated', enabled: true }] },
+        }),
+        saveSettings: () => {},
+    });
+    assert.equal(noEntries.ok, false);
+    assert.equal(noEntries.code, 'no-entries');
+});
+
+test('preset sync records missing optional entries and never throws on a failed preset save', async () => {
+    const prompts = [{ identifier: 'lpe-choices', name: 'Three Choices', enabled: false }];
+    const result = await syncActiveChatPreset({
+        getContextSafe: () => ({
+            chatCompletionSettings: { preset_settings_openai: 'Magnum Opus', prompts },
+            getPresetManager: () => ({
+                getSelectedPresetName: () => 'Magnum Opus',
+                savePreset: async () => { throw new Error('offline'); },
+            }),
+        }),
+        saveSettings: () => { throw new Error('settings unavailable'); },
+        persist: true,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.changed.length, 1);
+    assert.ok(result.missing.length > 0);
+    assert.match(result.warning, /settings save unavailable/);
+    assert.match(result.warning, /preset file save failed/);
+});
+
+test('resolveActiveChatPreset reads live oai prompts, manager name, and DOM fallback safely', () => {
+    const prompts = structuredClone(preset.prompts);
+    const active = resolveActiveChatPreset({
+        chatCompletionSettings: { prompts, preset_settings_openai: 'Magnum Opus' },
+        getPresetManager: () => ({ getSelectedPresetName: () => 'Magnum Opus' }),
+    });
+    assert.equal(active.available, true);
+    assert.equal(active.name, 'Magnum Opus');
+    assert.equal(active.prompts, prompts);
+
+    const missing = resolveActiveChatPreset({});
+    assert.equal(missing.available, false);
+    assert.equal(missing.name, '');
+
+    const specsMatch = LPE_PRESET_TOGGLE_SPECS.filter((s) => prompts.some((p) => s.identifier === p.identifier));
+    assert.ok(specsMatch.length >= 20);
+});
+
+test('applyPresetToggleDefaults uses bundled preset enabled states over fallback defaults', () => {
+    const prompts = structuredClone(preset.prompts);
+    const presetDefaults = { prompts: prompts.map((p) => ({ identifier: p.identifier, name: p.name, enabled: p.enabled })) };
+    const applied = applyPresetToggleDefaults(prompts, {}, { presetDefaults });
+    assert.equal(applied.changed.length, 0);
+    assert.ok(applied.matched.length >= 20);
 });

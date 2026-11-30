@@ -52,6 +52,7 @@ import { refreshAllHudCards, alignAllHudThemes } from './src/hud.js';
 import { openStateEditorModal } from './src/editor.js';
 import { injectSettingsUI, syncSettingsUI } from './src/settingsUi.js';
 import { createLpeAppPopup, mapHudTabToAppTab } from './src/appPopup.js';
+import { syncActiveChatPreset, loadBundledMagnumOpusPreset } from './src/presetSync.js';
 import { DEFAULT_END_MARKER } from './src/retryDetector.js';
 import { createLpeRetryRuntime } from './src/retryRuntime.js';
 import {
@@ -1037,6 +1038,24 @@ jQuery(() => {
         return count;
     }
 
+    let bundledPresetDefaultsPromise = null;
+    function getBundledPresetDefaults() {
+        if (!bundledPresetDefaultsPromise) {
+            bundledPresetDefaultsPromise = loadBundledMagnumOpusPreset().catch(() => null);
+        }
+        return bundledPresetDefaultsPromise;
+    }
+
+    async function handleUpdatePreset() {
+        const presetDefaults = await getBundledPresetDefaults();
+        return syncActiveChatPreset({
+            getContextSafe,
+            saveSettings,
+            settings: getSettings(),
+            presetDefaults,
+        });
+    }
+
     appPopup = createLpeAppPopup({
         store,
         getSettings,
@@ -1052,6 +1071,7 @@ jQuery(() => {
         onResetChat: handleResetChat,
         onCleanLastRefusal: () => retryRuntime.cleanLastMessageManually(),
         onRetryToggleChanged: handleRetryToggleChanged,
+        onUpdatePreset: handleUpdatePreset,
         onAlignHudThemes: handleAlignHudThemes,
         onSettingsChanged: handleSettingsChanged,
         onStateSaved: () => scheduleHudRefresh(10),
