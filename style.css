@@ -4966,6 +4966,14 @@ body.lpe-rail-docked-left .lpe-rail-tip {
     border-color: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 38%, transparent);
 }
 
+.lpe-ext-status-badge.is-pending {
+    color: #ffd17a;
+}
+
+.lpe-ext-status-badge.is-error {
+    color: #ff9b9b;
+}
+
 .lpe-ext-hooks {
     font-size: 0.72rem;
     color: var(--lpe-text-muted, #9d9d9d);

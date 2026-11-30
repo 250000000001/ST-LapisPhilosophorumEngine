@@ -273,9 +273,17 @@ jQuery(() => {
             appPopup?.refresh?.();
         },
     });
+    let tavernExtensions;
+    import('/scripts/extensions.js').then(module => {
+        tavernExtensions = module;
+        appPopup?.refresh?.();
+    }).catch(() => {});
     const extensionLibraryManager = createExtensionLibraryManager({
         getSettings,
         saveSettings,
+        getRequestHeaders: () => SillyTavern.getContext().getRequestHeaders(),
+        isEnabled: name => Boolean(tavernExtensions?.extensionNames.includes(name)
+            && !tavernExtensions.extension_settings.disabledExtensions.includes(name)),
         onChanged: () => {
             syncSettingsUI(getSettings());
             appPopup?.refresh?.();

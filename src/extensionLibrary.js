@@ -5,7 +5,7 @@
  * optional companion sub-extensions and modular components:
  *  - Configurable extension catalog manifest URL (remote GitHub repo or local fixture)
  *  - Strict URL scheme / path-traversal validation for catalog & entry links
- *  - Browsing, install/register, enable/disable, and uninstall lifecycle
+ *  - Browsing, discovery, installation, updates, and removal through SillyTavern
  *  - Attribution preservation (author, license, version, repo/source metadata)
  *  - Offline / HTTP-404 fallback to a bundled official companion catalog
  *
@@ -135,6 +135,22 @@ export function sanitizeExtensionUrl(raw, { allowRelative = true } = {}) {
         return new URL(str).href;
     } catch {
         return '';
+    }
+}
+
+/** Match SillyTavern's clone folder naming for supported HTTPS Git URLs. */
+function catalogGitRepo(raw) {
+    const value = String(raw ?? '').trim();
+    if (!/^https:\/\/[^/]+\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*\/?$/i.test(value)
+        || /[\\\s@?#%]/.test(value) || value.split('/').some(part => part === '.' || part === '..')) return null;
+    try {
+        const url = new URL(value);
+        const folder = url.pathname.replace(/\/$/, '').split('/').pop().replace(/\.git$/, '');
+        if (!/^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,199}$/.test(folder)
+            || folder.endsWith('.') || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(folder)) return null;
+        return { url: url.href, folder, name: `third-party/${folder}` };
+    } catch {
+        return null;
     }
 }
 
@@ -285,7 +301,7 @@ export function parseExtensionManifest(rawJson, {
         const rawRepo = entry.repoUrl ?? entry.repo ?? entry.homepage ?? '';
         const rawManifest = entry.manifestUrl ?? entry.catalogUrl ?? '';
         const rawEntry = entry.entryUrl ?? entry.entry ?? entry.sourceUrl ?? '';
-        const repoUrl = rawRepo ? sanitizeExtensionUrl(rawRepo, { allowRelative: false }) : '';
+        const repoUrl = rawRepo ? catalogGitRepo(rawRepo)?.url || '' : '';
         if (rawRepo && !repoUrl) {
             warnings.push(`Skipped extension "${id}": unsafe or invalid "repoUrl".`);
             continue;
@@ -428,7 +444,7 @@ export function ensureExtensionLibrarySettings(settings) {
 function sanitizeExtensionLinkFields(item) {
     return {
         ...item,
-        repoUrl: sanitizeExtensionUrl(item.repoUrl, { allowRelative: false }),
+        repoUrl: catalogGitRepo(item.repoUrl)?.url || '',
         manifestUrl: sanitizeExtensionUrl(item.manifestUrl, { allowRelative: true }),
         entryUrl: sanitizeExtensionUrl(item.entryUrl, { allowRelative: true }),
         homepage: sanitizeExtensionUrl(item.homepage, { allowRelative: false }),
@@ -561,6 +577,9 @@ export function createExtensionLibraryManager({
     saveSettings = () => {},
     fetchImpl = null,
     onChanged = null,
+    getRequestHeaders = null,
+    installedNames = null,
+    isEnabled = () => false,
 } = {}) {
     const getFetch = () => fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
 
@@ -644,73 +663,127 @@ export function createExtensionLibraryManager({
         return parsed;
     }
 
-    function getCatalog(filterOpts = {}) {
-        const el = config();
-        const manifest = el.cachedManifest || getBundledExtensionManifest({ manifestUrl: el.manifestUrl });
-        return listExtensionEntries({
-            manifest,
-            installedExtensions: el.installed,
-            ...filterOpts,
+    const disk = new Map();
+    const reload = new Set();
+    const pending = new Set();
+    let discovery = null;
+
+    function setDisk(entries) {
+        disk.clear();
+        for (const entry of entries) {
+            const name = typeof entry === 'string' ? entry : entry?.name;
+            const type = typeof entry === 'string' ? 'global' : entry?.type;
+            if (name?.startsWith?.('third-party/') && ['local', 'global'].includes(type)) {
+                if (type === 'local' || !disk.has(name)) disk.set(name, type);
+            }
+        }
+    }
+
+    async function refreshInstalled() {
+        if (installedNames !== null) {
+            setDisk(typeof installedNames === 'function' ? await installedNames() : installedNames);
+            return;
+        }
+        if (!getRequestHeaders) return;
+        discovery ??= Promise.resolve().then(async () => {
+            try {
+                const response = await getFetch()('/api/extensions/discover', { cache: 'no-store' });
+                if (!response.ok) throw new Error();
+                const entries = await response.json();
+                if (!Array.isArray(entries)) throw new Error();
+                setDisk(entries);
+            } catch {
+                disk.clear();
+                throw new Error('Could not check installed extensions in SillyTavern.');
+            } finally {
+                discovery = null;
+            }
         });
+        return discovery;
     }
 
-    function installExtension(entryOrId) {
+    function getManifest() {
         const el = config();
+        return el.cachedManifest || getBundledExtensionManifest({ manifestUrl: el.manifestUrl });
+    }
+
+    function getCatalog(filterOpts = {}) {
+        const manifest = getManifest();
+        const installedExtensions = {};
+        for (const entry of manifest.extensions || []) {
+            const repo = catalogGitRepo(entry.repoUrl);
+            if (!repo || !disk.has(repo.name)) continue;
+            installedExtensions[entry.id] = { enabled: !reload.has(repo.name) && isEnabled(repo.name) };
+        }
+        const result = listExtensionEntries({ manifest, installedExtensions, ...filterOpts });
+        for (const item of result.allItems) {
+            const repo = catalogGitRepo(item.repoUrl);
+            item.canInstall = Boolean(repo);
+            item.reloadRequired = Boolean(repo && reload.has(repo.name));
+        }
+        result.reloadRequired = reload.size > 0;
+        return result;
+    }
+
+    async function changeCatalogExtension(action, entryOrId, {
+        fetchImpl: requestFetch = getFetch(),
+        getRequestHeaders: requestHeaders = getRequestHeaders,
+    } = {}) {
         const id = typeof entryOrId === 'string' ? entryOrId : entryOrId?.id;
-        const catalog = getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-        const entry = typeof entryOrId === 'object' && entryOrId?.id
-            ? entryOrId
-            : catalog.allItems.find((x) => x.id === id);
-        if (!entry) {
-            throw new Error(`Extension "${id || 'unknown'}" was not found in the extension catalog.`);
+        const entry = getManifest().extensions?.find(item => item.id === id);
+        const repo = catalogGitRepo(entry?.repoUrl);
+        if (!repo || (typeof entryOrId === 'object' && catalogGitRepo(entryOrId?.repoUrl)?.url !== repo.url)) {
+            throw new Error('Select a valid HTTPS Git repository from the loaded catalog.');
         }
-        if (entry.installed && el.installed[entry.id]) {
-            el.installed[entry.id].enabled = true;
-            commitChange();
-            return { ok: true, alreadyInstalled: true, item: el.installed[entry.id] };
+        if (!requestFetch || !requestHeaders) throw new Error('SillyTavern extension installer is unavailable.');
+        if (pending.has(repo.name)) throw new Error('An extension operation is already in progress.');
+        pending.add(repo.name);
+        try {
+            await refreshInstalled();
+            const type = disk.get(repo.name);
+            if (action === 'install' && type) return { ok: true, reloadRequired: reload.has(repo.name) };
+            if (action !== 'install' && !type) throw new Error('The extension folder is missing in SillyTavern.');
+            const body = action === 'install'
+                ? { url: repo.url, global: true }
+                : { extensionName: repo.folder, global: type === 'global' };
+            let response;
+            try {
+                const headers = new Headers(requestHeaders());
+                headers.set('Content-Type', 'application/json');
+                response = await requestFetch(`/api/extensions/${action}`, {
+                    method: 'POST', headers, redirect: 'error', body: JSON.stringify(body),
+                });
+            } catch {
+                throw new Error(`Could not reach SillyTavern to ${action} the extension.`);
+            }
+            if (!response?.ok) {
+                const reason = {
+                    403: 'Permission denied. Global extensions require a SillyTavern administrator.',
+                    404: 'The endpoint or extension folder is unavailable.',
+                    409: 'The extension folder already exists.',
+                }[response?.status] || 'Check the SillyTavern server logs for details.';
+                throw new Error(`Extension ${action} failed (HTTP ${response?.status || 'error'}). ${reason}`);
+            }
+            if (action === 'update' && typeof response.json === 'function') {
+                const result = await response.json().catch(() => null);
+                if (result?.isUpToDate === true) {
+                    return { ok: true, alreadyUpToDate: true, reloadRequired: reload.has(repo.name) };
+                }
+            }
+            if (action === 'delete') {
+                disk.delete(repo.name);
+            } else if (action === 'install') {
+                disk.set(repo.name, 'global');
+            }
+            reload.add(repo.name);
+            return { ok: true, reloadRequired: true };
+        } finally {
+            pending.delete(repo.name);
         }
-        const record = sanitizeInstalledExtensionRecord(entry, { enabled: true });
-        el.installed[entry.id] = record;
-        commitChange();
-        return { ok: true, item: record };
-    }
-
-    function setExtensionEnabled(id, enabled) {
-        const el = config();
-        if (!id || !el.installed[id]) {
-            return { ok: false, reason: 'not-installed' };
-        }
-        el.installed[id].enabled = Boolean(enabled);
-        commitChange();
-        return { ok: true, item: el.installed[id] };
-    }
-
-    function removeExtension(id) {
-        const el = config();
-        if (!id || !el.installed[id]) {
-            return { ok: true, existed: false };
-        }
-        delete el.installed[id];
-        commitChange();
-        return { ok: true, existed: true };
-    }
-
-    function clearInstalledExtensions() {
-        const el = config();
-        const removedCount = Object.keys(el.installed).length;
-        el.installed = {};
-        commitChange();
-        return { removedCount };
-    }
-
-    function getInstalledExtension(id) {
-        const el = config();
-        return id ? (el.installed[id] || null) : null;
     }
 
     function getAttributionCredits() {
-        const el = config();
-        return formatExtensionAttributionMarkdown(Object.values(el.installed || {}));
+        return formatExtensionAttributionMarkdown(getCatalog().allItems.filter(item => item.installed));
     }
 
     function getStats() {
@@ -728,11 +801,10 @@ export function createExtensionLibraryManager({
         resetManifestUrl,
         refreshCatalog,
         getCatalog,
-        installExtension,
-        setExtensionEnabled,
-        removeExtension,
-        clearInstalledExtensions,
-        getInstalledExtension,
+        refreshInstalled,
+        installCatalogExtension: (entry, options) => changeCatalogExtension('install', entry, options),
+        updateCatalogExtension: (entry, options) => changeCatalogExtension('update', entry, options),
+        removeCatalogExtension: (entry, options) => changeCatalogExtension('delete', entry, options),
         getAttributionCredits,
         getStats,
     };

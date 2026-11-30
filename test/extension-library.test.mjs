@@ -285,8 +285,8 @@ test('stored catalog and installed links are sanitized before rendering', () => 
     assert.equal(ensureExtensionLibrarySettings(tamperedSettings).manifestUrl, DEFAULT_EXTENSION_MANIFEST_URL);
 });
 
-test('extension manager installs, toggles, removes, and survives an unreachable catalog', async () => {
-    const settings = {};
+test('extension manager ignores legacy installed flags and survives an unreachable catalog', async () => {
+    const settings = { extensionLibrary: { installed: { 'st-lpe-temporary-npcs': { enabled: true } } } };
     let saves = 0;
     const mgr = createExtensionLibraryManager({
         getSettings: () => settings,
@@ -304,33 +304,9 @@ test('extension manager installs, toggles, removes, and survives an unreachable 
     assert.equal(fallback.extensions.length, 5);
     assert.equal(settings.extensionLibrary.cachedManifest.fallback, true);
 
-    const entry = parseExtensionManifest(SAMPLE_CATALOG).extensions[0];
-    const installed = mgr.installExtension(entry);
-    assert.equal(installed.ok, true);
-    assert.equal(installed.item.version, '1.4.2');
-    assert.equal(installed.item.author, 'Example Author');
-    assert.equal(installed.item.license, 'CC BY 4.0');
-    assert.equal(installed.item.repoUrl, 'https://github.com/example/ST-LPE-Temporary-NPCs');
-    assert.equal(installed.item.enabled, true);
-    assert.ok(settings.extensionLibrary.installed['temp-npcs']);
-
-    // Offline catalog still exposes installed metadata safely alongside bundled entries.
-    const offlineCatalog = mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-    assert.equal(offlineCatalog.counts.installedCount, 1);
-    assert.equal(offlineCatalog.items.find((x) => x.id === 'temp-npcs').status, 'enabled');
-
-    assert.equal(mgr.setExtensionEnabled('temp-npcs', false).item.enabled, false);
-    assert.equal(
-        mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' }).items.find((x) => x.id === 'temp-npcs').status,
-        'disabled',
-    );
-    assert.equal(mgr.setExtensionEnabled('temp-npcs', true).ok, true);
-    assert.equal(mgr.setExtensionEnabled('missing', true).ok, false);
-
-    assert.deepEqual(mgr.removeExtension('temp-npcs'), { ok: true, existed: true });
-    assert.equal(settings.extensionLibrary.installed['temp-npcs'], undefined);
-    assert.equal(mgr.removeExtension('temp-npcs').existed, false);
-    assert.ok(saves >= 4);
+    assert.equal(mgr.getCatalog().counts.installedCount, 0);
+    assert.equal(mgr.getCatalog().counts.enabledCount, 0);
+    assert.equal(saves, 1);
 
     const frozen = { extensionLibrary: Object.freeze({ manifestUrl: '', installed: Object.freeze({}) }) };
     const thawed = ensureExtensionLibrarySettings(frozen);
@@ -338,7 +314,7 @@ test('extension manager installs, toggles, removes, and survives an unreachable 
     assert.deepEqual(thawed.installed, {});
 });
 
-test('extension manager falls back to bundled catalog on HTTP 404 and supports install', async () => {
+test('extension manager falls back to bundled catalog on HTTP 404', async () => {
     const settings = {};
     let fetches = 0;
     const mgr = createExtensionLibraryManager({
@@ -365,18 +341,71 @@ test('extension manager falls back to bundled catalog on HTTP 404 and supports i
     assert.equal(available.counts.total, 5);
     assert.equal(available.counts.availableCount, 5);
 
-    const installed = mgr.installExtension('st-lpe-temporary-npcs');
-    assert.equal(installed.ok, true);
-    assert.equal(installed.item.repoUrl, 'https://github.com/250000000001/ST-LPE-Temporary-NPCs');
-    const after = mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-    assert.equal(after.counts.installedCount, 1);
-    assert.equal(after.items.find((x) => x.id === 'st-lpe-temporary-npcs').status, 'enabled');
+});
+
+test('installer checks catalog membership and discovery, sends CSRF headers, and tracks reloads', async () => {
+    const manifest = parseExtensionManifest(SAMPLE_CATALOG);
+    const entry = manifest.extensions[0];
+    const name = 'third-party/ST-LPE-Temporary-NPCs';
+    const settings = { extensionLibrary: { cachedManifest: manifest } };
+    const requests = [];
+    let names = [];
+    let status = 500;
+    const mgr = createExtensionLibraryManager({
+        getSettings: () => settings,
+        installedNames: () => names,
+        isEnabled: () => true,
+        getRequestHeaders: () => ({ 'X-CSRF-Token': 'test-token' }),
+        fetchImpl: async (url, opts) => {
+            requests.push([url, opts]);
+            return { ok: status === 200, status };
+        },
+    });
+
+    assert.equal(mgr.getCatalog().counts.installedCount, 0);
+    names = [{ name, type: 'local' }, { name: 'third-party/other', type: 'global' }];
+    await mgr.refreshInstalled();
+    assert.equal(mgr.getCatalog().counts.installedCount, 1);
+    assert.equal(mgr.getCatalog().counts.enabledCount, 1);
+    names = [];
+    await mgr.refreshInstalled();
+    assert.equal(mgr.getCatalog().counts.installedCount, 0);
+
+    for (const repoUrl of ['javascript:alert(1)', 'file:///repo.git', 'https:/github.com/repo',
+        'https://user:password@github.com/example/repo.git', 'https://github.com/other/repo']) {
+        await assert.rejects(mgr.installCatalogExtension({ ...entry, repoUrl }), /valid HTTPS Git repository/);
+    }
+    assert.equal(requests.length, 0);
+    await assert.rejects(mgr.installCatalogExtension(entry), /HTTP 500/);
+    assert.equal(mgr.getCatalog().reloadRequired, false);
+    assert.equal(mgr.getCatalog().counts.installedCount, 0);
+
+    status = 200;
+    assert.deepEqual(await mgr.installCatalogExtension(entry), { ok: true, reloadRequired: true });
+    const [url, opts] = requests.at(-1);
+    assert.equal(url, '/api/extensions/install');
+    assert.equal(opts.method, 'POST');
+    assert.equal(opts.headers.get('X-CSRF-Token'), 'test-token');
+    assert.equal(opts.headers.get('Content-Type'), 'application/json');
+    assert.deepEqual(JSON.parse(opts.body), { url: entry.repoUrl, global: true });
+    assert.equal(mgr.getCatalog().allItems[0].reloadRequired, true);
+    assert.equal(mgr.getCatalog().counts.enabledCount, 0);
+
+    names = [{ name, type: 'local' }];
+    await mgr.updateCatalogExtension(entry);
+    await mgr.removeCatalogExtension(entry);
+    for (const [action, [endpoint, request]] of ['update', 'delete'].map((action, i) => [action, requests.at(i - 2)])) {
+        assert.equal(endpoint, `/api/extensions/${action}`);
+        assert.deepEqual(JSON.parse(request.body), { extensionName: 'ST-LPE-Temporary-NPCs', global: false });
+    }
+    assert.equal(mgr.getCatalog().counts.installedCount, 0);
+    assert.equal(mgr.getCatalog().reloadRequired, true);
 });
 
 test('unified Control Center tab renders 3D models and extensions, switches modes, and manages extension lifecycle', async (t) => {
     const storage = new Map();
     const doc = { documentElement: { style: { props: {}, setProperty(k, v) { this.props[k] = v; } } } };
-    const view = { innerWidth: 1440, innerHeight: 900 };
+    const view = { innerWidth: 1440, innerHeight: 900, confirm: () => true };
     let elements;
 
     function createEl(sel) {
@@ -465,10 +494,25 @@ test('unified Control Center tab renders 3D models and extensions, switches mode
     const store = createLpeStateStore({
         adapter: { getChat: () => ctxObj.chat, getMeta: () => ctxObj.chatMetadata, saveMeta: () => {} },
     });
+    let names = [];
+    let failInstall = true;
     const extMgr = createExtensionLibraryManager({
         getSettings: () => settings,
         saveSettings: () => {},
+        getRequestHeaders: () => ({}),
         fetchImpl: async (url) => {
+            if (url === '/api/extensions/discover') {
+                return { ok: true, json: async () => names };
+            }
+            if (url === '/api/extensions/install') {
+                if (failInstall) return { ok: false, status: 403 };
+                names = [{ name: 'third-party/ST-LPE-Temporary-NPCs', type: 'global' }];
+                return { ok: true };
+            }
+            if (url === '/api/extensions/delete') {
+                names = [];
+                return { ok: true };
+            }
             if (url.includes('manifest.json')) {
                 return { ok: true, status: 200, text: async () => JSON.stringify(SAMPLE_CATALOG) };
             }
@@ -512,22 +556,20 @@ test('unified Control Center tab renders 3D models and extensions, switches mode
     assert.match(stage.html(), /Copy Git URL/);
     assert.match(stage.html(), /data-ext-repo="https:\/\/github\.com\/example\/ST-LPE-Temporary-NPCs"/);
 
-    // Install / disable / re-enable / remove through the unified UI.
-    stage.fire('.lpe-ext-install-btn', { currentTarget: { dataset: { extId: 'temp-npcs' } } });
-    assert.ok(settings.extensionLibrary.installed['temp-npcs']);
-    assert.equal(settings.extensionLibrary.installed['temp-npcs'].author, 'Example Author');
-    assert.equal(settings.extensionLibrary.installed['temp-npcs'].version, '1.4.2');
-    assert.match(stage.html(), /Enabled/);
-
-    stage.fire('.lpe-ext-toggle-btn', { currentTarget: { dataset: { extId: 'temp-npcs', extEnable: '0' } } });
-    assert.equal(settings.extensionLibrary.installed['temp-npcs'].enabled, false);
-    assert.match(stage.html(), /Disabled/);
-
-    stage.fire('.lpe-ext-toggle-btn', { currentTarget: { dataset: { extId: 'temp-npcs', extEnable: '1' } } });
-    assert.equal(settings.extensionLibrary.installed['temp-npcs'].enabled, true);
-
-    stage.fire('.lpe-ext-remove-btn', { currentTarget: { dataset: { extId: 'temp-npcs' } } });
-    assert.equal(settings.extensionLibrary.installed['temp-npcs'], undefined);
+    const actionEvent = { currentTarget: { dataset: { extId: 'temp-npcs' } } };
+    assert.match(stage.html(), /Not Installed/);
+    const installing = stage.fire('.lpe-ext-install-btn', actionEvent);
+    assert.match(stage.html(), /Installing?/);
+    await installing;
+    assert.match(stage.html(), /HTTP 403/);
+    assert.match(stage.html(), />Error</);
+    failInstall = false;
+    await stage.fire('.lpe-ext-install-btn', actionEvent);
+    assert.match(stage.html(), /Installed \(Reload Required\)/);
+    assert.match(stage.html(), /Reload Now/);
+    await stage.fire('.lpe-ext-remove-btn', actionEvent);
+    assert.match(stage.html(), /Not Installed/);
+    assert.match(stage.html(), /Reload Now/);
 
     // Switch back to 3D-only mode and confirm the model collection UI is intact.
     stage.fire('.lpe-lib-mode-pill', { currentTarget: { dataset: { libMode: '3d' } } });

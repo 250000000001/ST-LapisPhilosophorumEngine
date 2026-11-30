@@ -397,7 +397,9 @@ export function createLpeAppPopup({
         statusFilter: 'all',
         searchQuery: '',
         draftManifestUrl: null,
-        busyIds: new Set(),
+        busyIds: new Map(),
+        errors: new Map(),
+        checkedInstalled: false,
         refreshing: false,
         statusMessage: '',
         statusError: '',
@@ -4380,7 +4382,7 @@ export function createLpeAppPopup({
         });
     }
 
-    function renderModelLibraryTab($stage, _state, _settings) {
+    function renderModelLibraryTab($stage, refreshInstalled) {
         const meta = tabMeta('models');
         const mgr = libMgr();
         const cfg = mgr.getConfig();
@@ -4392,6 +4394,14 @@ export function createLpeAppPopup({
             searchQuery: modelLibraryUi.searchQuery,
         });
         const emgr = extMgr();
+        if (modelLibraryUi.mode !== '3d' && (refreshInstalled || !extensionLibraryUi.checkedInstalled)) {
+            extensionLibraryUi.checkedInstalled = true;
+            emgr.refreshInstalled().catch(error => {
+                extensionLibraryUi.statusError = error.message;
+            }).finally(() => {
+                if (activeTab === 'models' && isAnyUiOpen()) renderActiveTab();
+            });
+        }
         const extCfg = emgr.getConfig();
         const extAllCatalog = emgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
         const extFilteredCatalog = emgr.getCatalog({
@@ -4528,12 +4538,14 @@ export function createLpeAppPopup({
                 return '<div class="lpe-empty">No extensions match the current filter. Try &ldquo;Refresh Catalog&rdquo; or clear the search filter.</div>';
             }
             return `<div class="lpe-ext-grid">${cat.items.map((item) => {
-                const isBusy = extensionLibraryUi.busyIds.has(item.id);
-                const statusBadge = item.status === 'enabled'
-                    ? '<span class="lpe-pill ok"><i class="fa-solid fa-toggle-on"></i> Enabled</span>'
-                    : item.status === 'disabled'
-                        ? '<span class="lpe-pill"><i class="fa-solid fa-toggle-off"></i> Disabled</span>'
-                        : '<span class="lpe-pill"><i class="fa-solid fa-cloud"></i> Available</span>';
+                const busy = extensionLibraryUi.busyIds.get(item.id);
+                const error = extensionLibraryUi.errors.get(item.id);
+                const status = busy || (error ? 'Error'
+                    : item.reloadRequired && item.installed ? 'Installed (Reload Required)'
+                    : item.enabled ? 'Enabled'
+                    : item.installed ? 'Installed' : 'Not Installed');
+                const tone = error && !busy ? 'is-error' : item.reloadRequired || busy ? 'is-pending' : item.enabled ? 'ok' : '';
+                const statusBadge = `<span class="lpe-pill lpe-ext-status-badge ${tone}">${esc(status)}</span>`;
                 const sizeText = Number.isFinite(item.sizeBytes) ? formatBytesMb(item.sizeBytes) : 'Lightweight';
                 const tagsHtml = [...new Set([item.category, ...(item.tags || [])].filter(Boolean))]
                     .map((t) => `<span class="lpe-pill">${esc(t)}</span>`)
@@ -4547,17 +4559,15 @@ export function createLpeAppPopup({
                 const copyRepoHtml = item.repoUrl
                     ? `<button type="button" class="lpe-app-btn secondary lpe-btn-sm lpe-ext-copy-repo-btn" data-ext-id="${esc(item.id)}" data-ext-repo="${esc(item.repoUrl)}" title="Copy this Git URL for SillyTavern's Install Extension menu"><i class="fa-regular fa-copy"></i> Copy Git URL</button>`
                     : '';
-                const actionHtml = item.installed
-                    ? `
-                        <button type="button" class="lpe-app-btn secondary lpe-btn-sm lpe-ext-toggle-btn" data-ext-id="${esc(item.id)}" data-ext-enable="${item.enabled ? '0' : '1'}">
-                            <i class="fa-solid ${item.enabled ? 'fa-toggle-off' : 'fa-toggle-on'}"></i> ${item.enabled ? 'Disable' : 'Enable'}
-                        </button>
-                        <button type="button" class="lpe-app-btn secondary lpe-btn-sm lpe-ext-remove-btn" data-ext-id="${esc(item.id)}">
-                            <i class="fa-solid fa-trash-can"></i> Remove
-                        </button>
-                        ${copyRepoHtml}
-                    `
-                    : `<button type="button" class="lpe-app-btn primary lpe-btn-sm lpe-ext-install-btn" data-ext-id="${esc(item.id)}" ${isBusy ? 'disabled' : ''}><i class="fa-solid ${isBusy ? 'fa-spinner fa-spin' : 'fa-puzzle-piece'}"></i> ${isBusy ? 'Installing...' : 'Install'}</button>${copyRepoHtml}`;
+                const actionHtml = `
+                    ${item.installed ? `
+                        <button type="button" class="lpe-app-btn secondary lpe-btn-sm lpe-ext-update-btn" data-ext-id="${esc(item.id)}" ${busy ? 'disabled' : ''}>Update</button>
+                        <button type="button" class="lpe-app-btn secondary lpe-btn-sm lpe-ext-remove-btn" data-ext-id="${esc(item.id)}" ${busy ? 'disabled' : ''}>Remove</button>
+                    ` : item.canInstall ? `
+                        <button type="button" class="lpe-app-btn primary lpe-btn-sm lpe-ext-install-btn" data-ext-id="${esc(item.id)}" ${busy ? 'disabled' : ''}>Install</button>
+                    ` : ''}
+                    ${copyRepoHtml}
+                `;
 
                 return `
                     <article class="lpe-ext-card ${item.installed ? 'is-installed' : 'is-available'} ${item.enabled ? 'is-enabled' : ''}" data-ext-id="${esc(item.id)}">
@@ -4694,11 +4704,9 @@ export function createLpeAppPopup({
                         <i class="fa-solid ${extensionLibraryUi.refreshing ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i> ${extensionLibraryUi.refreshing ? 'Loading...' : 'Refresh Catalog'}
                     </button>
                     <button type="button" class="lpe-app-btn secondary lpe-btn-sm" id="lpe_ext_reset_url_btn" title="Restore default extension catalog manifest URL">Default URL</button>
-                    <button type="button" class="lpe-app-btn secondary lpe-btn-sm" id="lpe_ext_clear_cache_btn" ${extAllCatalog.counts.installedCount === 0 ? 'disabled' : ''}>
-                        <i class="fa-solid fa-broom"></i> Clear Installed (${extAllCatalog.counts.installedCount})
-                    </button>
+                    ${extAllCatalog.reloadRequired ? '<button type="button" class="lpe-app-btn primary lpe-btn-sm lpe-ext-reload-btn">Reload Now</button>' : ''}
                 </div>
-                <div id="lpe_ext_status" class="lpe-mlib-status ${extensionLibraryUi.statusError ? 'is-error' : ''}">
+                <div role="status" id="lpe_ext_status" class="lpe-mlib-status ${extensionLibraryUi.statusError ? 'is-error' : ''}">
                     ${extensionLibraryUi.statusError
                         ? esc(extensionLibraryUi.statusError)
                         : extensionLibraryUi.statusMessage
@@ -4721,7 +4729,7 @@ export function createLpeAppPopup({
                         <option value="available" ${extensionLibraryUi.statusFilter === 'available' ? 'selected' : ''}>Available (Not Installed)</option>
                         <option value="installed" ${extensionLibraryUi.statusFilter === 'installed' ? 'selected' : ''}>Installed</option>
                         <option value="enabled" ${extensionLibraryUi.statusFilter === 'enabled' ? 'selected' : ''}>Enabled</option>
-                        <option value="disabled" ${extensionLibraryUi.statusFilter === 'disabled' ? 'selected' : ''}>Disabled</option>
+                        <option value="disabled" ${extensionLibraryUi.statusFilter === 'disabled' ? 'selected' : ''}>Installed, Not Enabled</option>
                     </select>
                 </div>
                 <div id="lpe_ext_browser_body">${buildExtensionCardsHtml(extFilteredCatalog)}</div>
@@ -4944,6 +4952,7 @@ export function createLpeAppPopup({
             rerenderLibraryIfActive();
             try {
                 const parsed = await emgr.refreshCatalog({ manifestUrl: url });
+                await emgr.refreshInstalled();
                 extensionLibraryUi.draftManifestUrl = null;
                 const warnSuffix = parsed.warnings?.length ? ` (${parsed.warnings.length} warning(s))` : '';
                 extensionLibraryUi.statusMessage = parsed.fallback
@@ -4965,13 +4974,6 @@ export function createLpeAppPopup({
             rerenderLibraryIfActive();
         });
 
-        $stage.on('click', '#lpe_ext_clear_cache_btn', () => {
-            const res = emgr.clearInstalledExtensions();
-            extensionLibraryUi.statusError = '';
-            extensionLibraryUi.statusMessage = `Cleared ${res.removedCount} installed extension(s).`;
-            rerenderLibraryIfActive();
-        });
-
         $stage.on('click', '.lpe-ext-pill', function (e) {
             const cat = String(e?.currentTarget?.dataset?.extCat ?? $(this).data('ext-cat') ?? 'all');
             extensionLibraryUi.categoryFilter = cat;
@@ -4988,48 +4990,38 @@ export function createLpeAppPopup({
             refreshExtensionBrowserOnly();
         });
 
-        $stage.on('click', '.lpe-ext-install-btn', function (e) {
-            const id = String(e?.currentTarget?.dataset?.extId ?? $(this).data('ext-id') ?? '');
-            if (!id) return;
-            extensionLibraryUi.busyIds.add(id);
-            extensionLibraryUi.statusError = '';
-            extensionLibraryUi.statusMessage = `Installing extension "${id}"...`;
-            rerenderLibraryIfActive();
-            try {
-                const res = emgr.installExtension(id);
-                extensionLibraryUi.statusMessage = `Installed "${res.item?.name || id}" (${res.item?.license || 'Unknown license'}).`;
-            } catch (err) {
-                extensionLibraryUi.statusError = String(err?.message || err);
-            } finally {
-                extensionLibraryUi.busyIds.delete(id);
-                rerenderLibraryIfActive();
-            }
-        });
-
-        $stage.on('click', '.lpe-ext-toggle-btn', function (e) {
-            const id = String(e?.currentTarget?.dataset?.extId ?? $(this).data('ext-id') ?? '');
-            const enable = String(e?.currentTarget?.dataset?.extEnable ?? $(this).data('ext-enable') ?? '1') === '1';
-            if (!id) return;
-            const res = emgr.setExtensionEnabled(id, enable);
-            if (res.ok) {
+        for (const [action, method, busy, success] of [
+            ['install', 'installCatalogExtension', 'Installing?', 'Installed'],
+            ['update', 'updateCatalogExtension', 'Updating?', 'Updated'],
+            ['remove', 'removeCatalogExtension', 'Removing?', 'Removed'],
+        ]) {
+            $stage.on('click', `.lpe-ext-${action}-btn`, async function (e) {
+                const id = String(e?.currentTarget?.dataset?.extId ?? $(this).data('ext-id') ?? '');
+                if (!id || extensionLibraryUi.busyIds.has(id)) return;
+                const item = emgr.getCatalog().allItems.find(entry => entry.id === id);
+                if (!item) return;
+                if (action === 'remove' && !window.confirm(`Remove "${item.name}" from SillyTavern?`)) return;
+                extensionLibraryUi.busyIds.set(id, busy);
+                extensionLibraryUi.errors.delete(id);
                 extensionLibraryUi.statusError = '';
-                extensionLibraryUi.statusMessage = `${enable ? 'Enabled' : 'Disabled'} extension "${res.item?.name || id}".`;
-            } else {
-                extensionLibraryUi.statusError = `Extension "${id}" is not installed.`;
-            }
-            rerenderLibraryIfActive();
-        });
+                extensionLibraryUi.statusMessage = '';
+                rerenderLibraryIfActive();
+                try {
+                    const result = await emgr[method](item);
+                    const reloadMessage = result.reloadRequired ? ' Reload SillyTavern to apply changes.' : '';
+                    const message = result.alreadyUpToDate ? `"${item.name}" is already up to date.` : `${success} "${item.name}".`;
+                    extensionLibraryUi.statusMessage = message + reloadMessage;
+                } catch (error) {
+                    extensionLibraryUi.errors.set(id, error.message);
+                    extensionLibraryUi.statusError = error.message;
+                } finally {
+                    extensionLibraryUi.busyIds.delete(id);
+                    rerenderLibraryIfActive();
+                }
+            });
+        }
 
-        $stage.on('click', '.lpe-ext-remove-btn', function (e) {
-            const id = String(e?.currentTarget?.dataset?.extId ?? $(this).data('ext-id') ?? '');
-            if (!id) return;
-            const res = emgr.removeExtension(id);
-            extensionLibraryUi.statusError = '';
-            extensionLibraryUi.statusMessage = res.existed
-                ? `Removed extension "${id}".`
-                : `Extension "${id}" was not installed.`;
-            rerenderLibraryIfActive();
-        });
+        $stage.on('click', '.lpe-ext-reload-btn', () => window.location.reload());
 
         $stage.on('click', '.lpe-ext-copy-repo-btn', async function (e) {
             const url = String(e?.currentTarget?.dataset?.extRepo ?? $(this).data('ext-repo') ?? '').trim();
@@ -5105,7 +5097,7 @@ export function createLpeAppPopup({
                 renderAppearanceTab($stage, settings);
                 break;
             case 'models':
-                renderModelLibraryTab($stage, state, settings);
+                renderModelLibraryTab($stage, resetScroll);
                 break;
             case 'tools':
                 renderToolsTab($stage, state, settings);
