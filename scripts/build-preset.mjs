@@ -142,13 +142,17 @@ for (const name of ['Dynamic DND Sim', 'D&D Sim']) {
     const p = named(name);
     p.content = p.content.replaceAll('.userRoll.seed[x]', '.user_d20')
         .replaceAll('.npcRoll.seed[x]', '.npc_d20[x] (next unused spotlight slot)')
-        .replace(/5 evaluate \(<dice_rolls>\.user_d20 \+ 6\)[^\n]*/, '5 evaluate user_d20 with the +5 user modifier once, other modifiers and stats, vs locked DC')
+        .replace(/5 evaluate \(<dice_rolls>\.user_d20 \+ 6\)[^\n]*/, '5 evaluate <dice_rolls>.user_d20 with the +5 user modifier once, other modifiers and stats, vs locked DC')
+        .replace(' (NPCSeed applies to BOTH NPC actions AND reactions to scene pulse if needed)', '')
+        .replace('dice=law', 'Authoritative card or LPE <objective_dice_pool> takes precedence for its domain. Use its rules once; skip both fallback functions for that check.\ndice=law')
         .replace(/\{\{setvar::d&dRolls::[\s\S]*$/, '{{setvar::d&dRolls::user_d20: {{roll::1d20}}\nnpc_d20 (spotlight order): {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}}}}');
 }
 const worldSim = named('World Sim');
 worldSim.content = worldSim.content.replaceAll('<diceRolls>', '<dice_rolls>')
+    .replace('1. Already resolved', 'Use an authoritative card or LPE world-domain roll when supplied. Otherwise use the fallback fields below.\n1. Already resolved')
     .replace('supplied chaos_anchor%5; absent → (band-1)%5', '(chaos_band-1)%5')
-    .replace(/<dice_rolls>\.chaosRolls\.[^\n]*/, '<dice_rolls>.chaos_trigger and chaos_band. Missing either → SKIP. Never reroll.')
+    .replace(/<dice_rolls>\.chaosRolls\.[^\n]*/, 'the world-domain result or, if none was supplied, <dice_rolls>.chaos_trigger and chaos_band. If neither source provides a result → SKIP. Never reroll.')
+    .replace('3. chaos_trigger<17', '3. Apply an authoritative world outcome directly. If using fallback dice, chaos_trigger<17')
     .replace('messages → <fn:message_react>', 'messages require a recipient with access')
     .replace(' → <fn:gossip_plant>', '').replace('No <fn:gossip_cycle>; planted rumor', 'A planted rumor')
     .replace('worldSimRolls::Chaos Rolls:\n', 'worldSimRolls::');
@@ -158,7 +162,7 @@ named('Dice Rolls').content = `<dice_rolls>
 </dice_rolls>
 Use the card or LPE <objective_dice_pool> or supplied card roll for its domain. Resolve that check once in private. A card's check sheet governs the calculation only: omit its Check Request/Result transcript, DC, stats, and dice from the reply. Narrate the observable consequence. Use the frontend fields only for remaining eligible checks; never invent a missing roll.`;
 
-pProse.content += `\nNo tricolons: one detail or a pair. No apophasis (“didn't flinch”) or litotes (“not unwelcome”). Prefer “her heat” to “the heat of her.” Use visible or audible macro actions over stock micro-expressions. Use everyday anatomy and plain words.`;
+pProse.content += `\nNo tricolons: one detail or a pair. No apophasis (“didn't flinch”) or litotes (“not unwelcome”). Avoid “of” genitive chains: write “her heat” for “the heat of her.” Use visible or audible macro actions only. Use everyday anatomy and plain words.`;
 function instructions(help, body) { return `{{// ${help}}}{{trim}}\n${body}`; }
 const craft = [
     ['rhythm', 'Story Rhythm', true, 'Rotate dialogue-first, mid-action, a sharp sensory hit, or atmosphere-to-speech. Never open twice running with atmosphere. Vary paragraph starts: a line, a gesture, bare exchange, a standalone beat.'],
@@ -168,7 +172,7 @@ const craft = [
 for (const [id, name, enabled, body] of craft) {
     insertBefore('Prose Rules', `lpe-craft-${id}`, name, instructions('Independent prose toggle.', body), enabled);
 }
-insertBefore('━Chain of Thought', 'lpe-model-heading', '━ Model Patches [PICK 1]', '', false);
+insertBefore('━Chain of Thought', 'lpe-model-heading', '━🩹 Model Patches [PICK 1]', '', false);
 const patches = [
     ['gemini', 'Gemini', 'Give one forecast its full weight and say it once. Answer a feeling question in plain words or let the character dodge in voice. Keep nerves and humor at card scale. Ground a place through something used or touched.'],
     ['glm', 'GLM', 'Cut steadying words before decisions. Let disagreement stand as plain fact. Drop self-labeling prefaces such as “to be honest” or “for the record.” Start on the answer.'],
@@ -195,7 +199,7 @@ insertBefore('Gemini Pacing Nerf', 'lpe-review', 'LPE Story Review', instruction
 
 // Clear every consumed local before any picker runs, including vars used only by optional modes.
 const locals = new Set(preset.prompts.flatMap((p) => [...(p.content || '').matchAll(/\{\{getvar::([^}:]+)}}/gi)].map((m) => m[1])));
-pSysVars.content = instructions('Reset local toggles each turn. Adapted from Ryah’s Vexa / TeleWire TRP-AO.',
+pSysVars.content = instructions('Reset local toggles each turn.',
     [...locals].map((v) => `{{setvar::${v}::{{noop}}}}`).join('') + '{{trim}}');
 preset.prompts = order.map(({ identifier }) => byId(identifier));
 
@@ -219,6 +223,9 @@ const keptRegexes = (preset.extensions?.regex_scripts || [])
     .filter((r) => KEEP_REGEX_PATTERNS.some((re) => re.test(r.scriptName || '')))
     .map((r) => {
         const next = { ...r };
+        if (next.scriptName === 'FF5 - GFX Stripper') {
+            next.findRegex = /<!-- GFX_START -->\s*<div\s+style=["']font-family:(?:(?!<!--\s*GFX_(?:START|END)\b)[\s\S]){0,65536}<!-- GFX_END -->/gi.toString();
+        }
         if (next.scriptName === '13 - Voice: Marigold') next.findRegex = next.findRegex.replace('Marigold', 'marigold');
         if (/^Vexa - (?:Kinetic|Prop|Lore)/i.test(next.scriptName || '')) {
             next.scriptName = next.scriptName.replace(/^Vexa - /i, 'LPE - ');
@@ -275,19 +282,22 @@ const beforeRender = [
     assistantRule('Hide card check transcript',
         /^\[(?:Opposed )?Check Request\s*\|[^\]\r\n]{1,512}\][ \t]*(?:\r?\n>[ \t]*(?!\[(?:Opposed )?Check Result\b)[^\r\n]{0,1024}){1,32}\r?\n>[ \t]*\[(?:Opposed )?Check Result\s*:[^\]\r\n]{1,512}\][ \t]*$/gim,
         '', true, true),
+    assistantRule('Hide standalone card check result',
+        /^[ \t]*(?:>[ \t]*)?\[(?:Opposed )?Check Result[ \t]*:[^\r\n]{1,512}\][ \t]*\r?$/gim,
+        '', true, true),
     assistantRule('Unfence control blocks',
         /^[ \t]{0,3}```(?:html|xml)?[ \t]*\r?\n([ \t]*(?:<!--\s*GFX_(?:START|END)\s*-->|<(?:lpe_tail|vexa_tail|internal_states)\b[^>\n]{0,128}>)(?:(?!^[ \t]{0,3}```)[\s\S]){0,65536}?)\r?\n[ \t]{0,3}```[ \t]*\r?$/gim,
         '$1', true, true),
 ];
 // Handle untagged reasoning only ahead of the actual clock header. Match it first to
 // avoid creating nested disclosures when the model mixes plain and tagged notes.
-const preHeader = /^(?!\s*(?:```|<details\b|<(?:think|thinking|reasoning)>|\[🕰))([\s\S]{1,32768}?)(?=\[🕰\uFE0F?\s*\d{1,2}:\d{2}\s*(?:AM|PM)\s*\|)/iu;
+const preHeader = /^(?!\s*(?:<details\b|\[🕰))((?:(?!```)[\s\S]){1,32768}?)(?=(?:^|\n)[ \t]*\[🕰\uFE0F?[ \t]*\d{1,2}:\d{2}[ \t]*(?:AM|PM)[ \t]*\|)/iu;
 const thoughts = /<(think|thinking|reasoning)>((?:(?!<\/?(?:think|thinking|reasoning)>)[\s\S]){0,32768})<\/\1>/gi;
 beforeRender.push(
-    assistantRule('Strip preheader notes', preHeader, '', false, true),
     assistantRule('Strip tagged thoughts', thoughts, '', false, true),
-    assistantRule('Fold preheader notes', preHeader, '<details><summary>Thoughts</summary>\n\n$1\n\n</details>\n\n', true, false),
-    assistantRule('Fold tagged thoughts', thoughts, '<details><summary>Thoughts</summary>\n\n$2\n\n</details>', true, false),
+    assistantRule('Strip preheader notes', preHeader, '', false, true),
+    assistantRule('Fold tagged thoughts', thoughts, '<details><summary>💭 Thoughts</summary>\n\n$2\n\n</details>', true, false),
+    assistantRule('Fold preheader notes', preHeader, '<details><summary>💭 Thoughts</summary>\n\n$1\n\n</details>\n', true, false),
 );
 // ST replacements are capture templates. Normalize only the expected attributes at
 // their declared positions; a quote followed by the next field or > is a delimiter.
@@ -306,14 +316,15 @@ for (const [field, prefix, end] of [
         new RegExp(`(${prefix}"[^"<>\\r\\n]{0,120})"([^"<>\\r\\n]{0,120}")${end}`, 'gi'),
         '$1&quot;$2', true, false));
 }
-const orphanProp = /<(?:lpe|vexa)_(sms|discord|msg|parchment|terminal|notification|lore)\b[^<>\r\n]{0,300}(?:>|(?=\r?$))(?![\s\S]{0,32000}?<\/(?:lpe|vexa)_\1>)/gim;
+const orphanProp = /<(?:lpe|vexa)_(sms|discord|msg|parchment|terminal|notification|lore)\b[^<>\r\n]{0,300}(?:>|(?=\r?$))(?!(?:(?!<(?:lpe|vexa)_\1\b)[\s\S]){0,32000}?<\/(?:lpe|vexa)_\1>)/gim;
 preset.extensions.regex_scripts = [
     ...keptRegexes.filter(rule => rule.scriptName.startsWith('ShieldGemma deobfuscation')),
     ...beforeRender,
     assistantRule('Recover incomplete prop', orphanProp, '', true, true),
     ...keptRegexes.filter(rule => !rule.scriptName.startsWith('ShieldGemma deobfuscation')),
     ...externalTailRegexes,
-    assistantRule('Recover incomplete tail', INCOMPLETE_TAIL, '', true, true)];
+    assistantRule('Recover incomplete tail', INCOMPLETE_TAIL, '', true, true),
+    assistantRule('Remove standalone GFX markers', /^[ \t]*<!--\s*GFX_(?:START|END)\s*-->[ \t]*\r?$/gim, '', true, true)];
 
 fs.mkdirSync(path.dirname(OUT_USER_PRESET), { recursive: true });
 fs.writeFileSync(OUT_USER_PRESET, JSON.stringify(preset, null, 4), 'utf8');

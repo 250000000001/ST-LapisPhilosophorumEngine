@@ -105,6 +105,10 @@ test('card panel fences survive and only control fences are unwrapped before dis
             const tail = '```xml\n<' + tag + '><lpe_receipt>arc: ∅</lpe_receipt></' + tag + '>\n```';
             assert.equal(render(panel + '\nStory.\n' + tail, mode).trim(), panel + '\nStory.');
         }
+        for (const marker of ['GFX_START', 'GFX_END']) {
+            const control = '```html\n<!-- ' + marker + ' -->\n```';
+            assert.equal(render(panel + '\n' + control, mode).trim(), panel);
+        }
     }
 });
 
@@ -112,6 +116,9 @@ test('card domain check sheets stay out of rendered prose and history while the 
     const sheet = '[Check Request | Inspect the seal]\n> Type: General Check\n> Target Difficulty (DC): 70\n> Dice Roll: [4]\n> [Check Result: Success]';
     for (const mode of ['markdownOnly', 'promptOnly']) {
         assert.equal(render('The latch held.\n' + sheet + '\nThe guard turned.', mode), 'The latch held.\n\nThe guard turned.');
+        const result = '> [Check Result: Routine social interaction. No roll needed per <objective_dice_pool>.]';
+        assert.equal(render('The latch held.\n' + result + '\nThe guard turned.', mode), 'The latch held.\n\nThe guard turned.');
+        assert.equal(render('She copied “[Check Result: Incomplete]” into her notes.', mode), 'She copied “[Check Result: Incomplete]” into her notes.');
         assert.equal(render('“Check the seal,” he said.', mode), '“Check the seal,” he said.');
     }
 });
@@ -125,6 +132,9 @@ test('scoped prop repair supports legacy aliases, quotes, message rows and trunc
     }
     assert.equal(render("His title='Letter'."), "His title='Letter'.");
     assert.equal(render("Before\n<lpe_lore term='Fog'>fragment\n\nNext paragraph."), 'Before\nfragment\n\nNext paragraph.');
+    const recovered = render("<lpe_lore term='Broken'>Opening.\n<lpe_lore term='Fog'>Mist.</lpe_lore>");
+    assert.match(recovered, /Opening\.\s*<span class="vxl"/);
+    assert.doesNotMatch(recovered, /<lpe_lore/);
     assert.equal(render('Before\n<lpe_tail>\n\nNext paragraph.', 'promptOnly'), 'Before\n\n\nNext paragraph.');
 });
 
@@ -134,12 +144,15 @@ test('thoughts fold on display and leave only the header and prose in assistant 
         '<reasoning>Private planning.</reasoning>', 'Private planning.']) {
         const text = thought + '\n' + story;
         const display = render(text);
-        assert.equal((display.match(/<summary>Thoughts<\/summary>/g) || []).length, 1);
+        assert.equal((display.match(/<summary>💭 Thoughts<\/summary>/gu) || []).length, 1);
         assert.ok(display.includes('Private planning.') && display.endsWith(story));
         assert.equal(render(text, 'promptOnly').trim(), story);
     }
     assert.equal(render(story), story);
     assert.equal(render('A letter arrived. [A postmark]'), 'A letter arrived. [A postmark]');
+    const panel = '```html\n<button>Open</button>\n```';
+    assert.equal(render(panel + '\n' + story, 'promptOnly'), panel + '\n' + story);
+    assert.equal(render('<think>Private.</think>\nPrivate notes.\n' + story, 'promptOnly').trim(), story);
 });
 
 test('a truncated historical receipt leaves subsequent prose and user instructions intact', () => {

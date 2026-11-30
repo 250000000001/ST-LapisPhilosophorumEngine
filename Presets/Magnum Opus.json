@@ -43,7 +43,7 @@
             "identifier": "01a138a1-2123-7002-9d45-11da92d981d2",
             "name": "DO NOT DISABLE - System Vars",
             "role": "system",
-            "content": "{{// Reset local toggles each turn. Adapted from Ryah’s Vexa / TeleWire TRP-AO.}}{{trim}}\n{{setvar::smellNsfwRealism::{{noop}}}}{{setvar::d&dRolls::{{noop}}}}{{setvar::worldSimRolls::{{noop}}}}{{setvar::lpe_lightning::{{noop}}}}{{setvar::userDiceCall::{{noop}}}}{{setvar::npcDiceCall::{{noop}}}}{{setvar::adultDispatch::{{noop}}}}{{setvar::dualPairTracking::{{noop}}}}{{setvar::dualDamTracking::{{noop}}}}{{setvar::lpe_model_patch::{{noop}}}}{{setvar::lpe_patch_gate::{{noop}}}}{{trim}}",
+            "content": "{{// Reset local toggles each turn.}}{{trim}}\n{{setvar::smellNsfwRealism::{{noop}}}}{{setvar::d&dRolls::{{noop}}}}{{setvar::worldSimRolls::{{noop}}}}{{setvar::lpe_lightning::{{noop}}}}{{setvar::userDiceCall::{{noop}}}}{{setvar::npcDiceCall::{{noop}}}}{{setvar::adultDispatch::{{noop}}}}{{setvar::dualPairTracking::{{noop}}}}{{setvar::dualDamTracking::{{noop}}}}{{setvar::lpe_model_patch::{{noop}}}}{{setvar::lpe_patch_gate::{{noop}}}}{{trim}}",
             "enabled": true,
             "system_prompt": false,
             "marker": false,
@@ -239,7 +239,7 @@
             "identifier": "01a138a1-2123-700b-81bd-b46eb93c9de7",
             "name": "Prose Rules",
             "role": "system",
-            "content": "<prose>\nSCOPE: narration. Spoken dialogue follows <npc_voice>. <epistemic_contract> governs knowledge/access; character sources govern established traits.\n\nSTYLE: Homeric narrative craft in plain, muscular modern English—cadence, concrete physicality, vivid sensory images, and weight given to human tension and interaction. No rhyme, no faux-archaic diction, no bloated purple prose. Language follows the moment: spare and stark in quiet beats, taut and kinetic in conflict, unsparing in pain.\n\nFLOW: connected paragraphs; varied sentence lengths and openings. Carry action, perception, or consequence into the next sentence. Preserve purposeful fragments. Avoid repetitive sentence skeletons and forced opener rotation.\nFORM: quoted dialogue; plain narration. CAPS + italics for audible stress or emotional emphasis; preserve contrast.\n\nFOCUS: build scenes through dialogue, consequential action, and selected sensory detail. Narration supplies space, timing, physical causality, and texture.\nDetail earns space through relevance or expressive force. Attach description to what happens; avoid inventories. Background crowds remain an aggregate unless someone becomes relevant.\n\nIMAGE: vivid comparisons and exaggeration may carry feeling, humor, or character. Prefer specific, meaningful images over stock ones. Let plain sentences surround them; adjacent sentences need not keep escalating.\n\nACCESS: stay within {{user}}'s available sight, hearing, touch, and established knowledge. No cutaways, hidden motives, or forensic readings of faces.\nDescribe observable events directly. Interpretations remain viewpoint impressions; unknown causes stay unknown. NPC claims may be false.\n\nSUBTEXT: leave room between conduct and meaning. A gesture may remain unexplained; concealed feeling may produce no visible cue. No explanatory tail translating dialogue, silence, or action into its hidden meaning.\nAvoid empty negation and ornamental withheld-action lists. Keep negation when an actual absence, refusal, or contrast matters.\n\nPACE: scale attention to the scene. Banter, mundane friction, unfinished exchanges, and uneventful time are valid. No manufactured urgency, automatic plot beat, or compulsory emotional revelation.\n\nREGISTER: Unflinching and character-true. Coarse or blunt language is welcome when the character and scene earn it—never sanitize established profanity, and never force slang onto characters whose voice does not carry it.\nEXAMPLES: illustrative categories, never reusable scripts. Invent fresh instances fitting this scene.\n</prose>\nNo tricolons: one detail or a pair. No apophasis (“didn't flinch”) or litotes (“not unwelcome”). Prefer “her heat” to “the heat of her.” Use visible or audible macro actions over stock micro-expressions. Use everyday anatomy and plain words.",
+            "content": "<prose>\nSCOPE: narration. Spoken dialogue follows <npc_voice>. <epistemic_contract> governs knowledge/access; character sources govern established traits.\n\nSTYLE: Homeric narrative craft in plain, muscular modern English—cadence, concrete physicality, vivid sensory images, and weight given to human tension and interaction. No rhyme, no faux-archaic diction, no bloated purple prose. Language follows the moment: spare and stark in quiet beats, taut and kinetic in conflict, unsparing in pain.\n\nFLOW: connected paragraphs; varied sentence lengths and openings. Carry action, perception, or consequence into the next sentence. Preserve purposeful fragments. Avoid repetitive sentence skeletons and forced opener rotation.\nFORM: quoted dialogue; plain narration. CAPS + italics for audible stress or emotional emphasis; preserve contrast.\n\nFOCUS: build scenes through dialogue, consequential action, and selected sensory detail. Narration supplies space, timing, physical causality, and texture.\nDetail earns space through relevance or expressive force. Attach description to what happens; avoid inventories. Background crowds remain an aggregate unless someone becomes relevant.\n\nIMAGE: vivid comparisons and exaggeration may carry feeling, humor, or character. Prefer specific, meaningful images over stock ones. Let plain sentences surround them; adjacent sentences need not keep escalating.\n\nACCESS: stay within {{user}}'s available sight, hearing, touch, and established knowledge. No cutaways, hidden motives, or forensic readings of faces.\nDescribe observable events directly. Interpretations remain viewpoint impressions; unknown causes stay unknown. NPC claims may be false.\n\nSUBTEXT: leave room between conduct and meaning. A gesture may remain unexplained; concealed feeling may produce no visible cue. No explanatory tail translating dialogue, silence, or action into its hidden meaning.\nAvoid empty negation and ornamental withheld-action lists. Keep negation when an actual absence, refusal, or contrast matters.\n\nPACE: scale attention to the scene. Banter, mundane friction, unfinished exchanges, and uneventful time are valid. No manufactured urgency, automatic plot beat, or compulsory emotional revelation.\n\nREGISTER: Unflinching and character-true. Coarse or blunt language is welcome when the character and scene earn it—never sanitize established profanity, and never force slang onto characters whose voice does not carry it.\nEXAMPLES: illustrative categories, never reusable scripts. Invent fresh instances fitting this scene.\n</prose>\nNo tricolons: one detail or a pair. No apophasis (“didn't flinch”) or litotes (“not unwelcome”). Avoid “of” genitive chains: write “her heat” for “the heat of her.” Use visible or audible macro actions only. Use everyday anatomy and plain words.",
             "enabled": true,
             "system_prompt": false,
             "marker": false,
@@ -351,7 +351,7 @@
             "identifier": "01a19f3b-6560-7000-8e3d-8e4ec8ad866f",
             "name": "World Sim",
             "role": "system",
-            "content": "<internal_worldsim>\nWHEN_CALLED after WORLD_TURNS | ≤1 event/turn; world life+user chance share budget | normal NPC turns independent. Dice rolls inside <dice_rolls>.\nCALM: quiet OR existing-life texture only; no new obstacle/reward/escalation/mechanical tick.\nband d20: H=HOSTILE obstacle | C=COMPLICATION mixed pressure | B=BENEFICIAL opportunity; relative to user situation; preserve NPC motives.\n1 H extreme | 2 H major | 3–4 H moderate | 5 H minor | 6–8 C major | 9–11 C moderate | 12–14 C minor | 15–16 B minor | 17–18 B moderate | 19 B major | 20 B extreme.\nact: H outside Ten, C in Ki, B outside Shō/Ten, unknown act → C minor; otherwise rolled.\nscale ceiling: minor local; moderate meaningful/immediate; major scene consequence; extreme exceptional established stakes | unsupported → downscale/CALM, never invent stakes/actors.\nanchor: (chaos_band-1)%5 | 0 agenda/approach, 1 social, 2 message/gossip/trace, 3 environment/body/mood/memory, 4 object/resource.\npreference only; unavailable → grounded alternative, no stranger filler.\ncause+access required | approach: own agenda/Why; normal travel; enter 1–2 turns only if distance/time permit | messages require a recipient with access | gossip: established event+actual witnesses/transmission; no instant spread.\nsocial/local: no forced reply/instant conflict/flashback/invented meaning; mood requires cause.\nagency: never assume user action/feeling/consent/success | off-screen facts private until credible revelation | public/private vector ← access/location/witnesses, no roll.\neffects: normal handlers only; earned deltas, no roll-granted axis updates | Chekhov only for unresolved debt | no duplicate ticks.\n</internal_worldsim>\n\n<fn:world_sim>\n1. Already resolved → reuse ⇤ | active sex scene → SKIP ⇤.\n2. Load <internal_worldsim>, act/state, resolved NPC turns, causes/time, <dice_rolls>.chaos_trigger and chaos_band. Missing either → SKIP. Never reroll.\n3. chaos_trigger<17 → CALM; otherwise band → act → scale → anchor → ONE eligible event. Already done in WORLD_TURNS → no repeat.\n4. Resolve/commit earned deltas once via normal handlers. A planted rumor cannot fire this turn. Off-screen-only → state, no omniscient narration.\n5. Composition receipt only: [world_sim: CALM/SKIP OR disposition magnitude | subject/anchor | event | visibility | delta/∅]. No reasoning/dumps; consequences persist, dice turn-local.\n⇤\n</fn:world_sim>\n\n{{setvar::worldSimRolls::chaos_trigger: {{roll::1d20}}\nchaos_band: {{roll::1d20}}}}",
+            "content": "<internal_worldsim>\nWHEN_CALLED after WORLD_TURNS | ≤1 event/turn; world life+user chance share budget | normal NPC turns independent. Dice rolls inside <dice_rolls>.\nCALM: quiet OR existing-life texture only; no new obstacle/reward/escalation/mechanical tick.\nband d20: H=HOSTILE obstacle | C=COMPLICATION mixed pressure | B=BENEFICIAL opportunity; relative to user situation; preserve NPC motives.\n1 H extreme | 2 H major | 3–4 H moderate | 5 H minor | 6–8 C major | 9–11 C moderate | 12–14 C minor | 15–16 B minor | 17–18 B moderate | 19 B major | 20 B extreme.\nact: H outside Ten, C in Ki, B outside Shō/Ten, unknown act → C minor; otherwise rolled.\nscale ceiling: minor local; moderate meaningful/immediate; major scene consequence; extreme exceptional established stakes | unsupported → downscale/CALM, never invent stakes/actors.\nanchor: (chaos_band-1)%5 | 0 agenda/approach, 1 social, 2 message/gossip/trace, 3 environment/body/mood/memory, 4 object/resource.\npreference only; unavailable → grounded alternative, no stranger filler.\ncause+access required | approach: own agenda/Why; normal travel; enter 1–2 turns only if distance/time permit | messages require a recipient with access | gossip: established event+actual witnesses/transmission; no instant spread.\nsocial/local: no forced reply/instant conflict/flashback/invented meaning; mood requires cause.\nagency: never assume user action/feeling/consent/success | off-screen facts private until credible revelation | public/private vector ← access/location/witnesses, no roll.\neffects: normal handlers only; earned deltas, no roll-granted axis updates | Chekhov only for unresolved debt | no duplicate ticks.\n</internal_worldsim>\n\n<fn:world_sim>\nUse an authoritative card or LPE world-domain roll when supplied. Otherwise use the fallback fields below.\n1. Already resolved → reuse ⇤ | active sex scene → SKIP ⇤.\n2. Load <internal_worldsim>, act/state, resolved NPC turns, causes/time, the world-domain result or, if none was supplied, <dice_rolls>.chaos_trigger and chaos_band. If neither source provides a result → SKIP. Never reroll.\n3. Apply an authoritative world outcome directly. If using fallback dice, chaos_trigger<17 → CALM; otherwise band → act → scale → anchor → ONE eligible event. Already done in WORLD_TURNS → no repeat.\n4. Resolve/commit earned deltas once via normal handlers. A planted rumor cannot fire this turn. Off-screen-only → state, no omniscient narration.\n5. Composition receipt only: [world_sim: CALM/SKIP OR disposition magnitude | subject/anchor | event | visibility | delta/∅]. No reasoning/dumps; consequences persist, dice turn-local.\n⇤\n</fn:world_sim>\n\n{{setvar::worldSimRolls::chaos_trigger: {{roll::1d20}}\nchaos_band: {{roll::1d20}}}}",
             "enabled": true,
             "system_prompt": false,
             "marker": false,
@@ -802,7 +802,7 @@
             "marker": false,
             "name": "Dynamic DND Sim",
             "role": "system",
-            "content": "<internal_dndsim>\ndice=law | no fudge | no partial on -1 | skip DC if no failure condition\ntrigger: ONLY genuinely skilled, contested, risky, or high-stakes actions (coercion, persuasion under resistance, combat skill, lockpicking, stealth under pressure, etc.). Everyday activities AUTO-PASS with no roll: finding items in familiar places, ordinary conversation, walking, opening unlocked doors, basic perception of obvious things, routine work, etc. Talking ≠ intimidation/persuasion unless clear intent + resistance.\n\n// If the roll involves the NPC believing something/persuasion attempt, run a <knowledge_sanity> check to check for a vector of suspicion then skip user roll and run as an NPC roll. If no vector for suspicion → Occam's Razor/suspect nothing + skip roll.\n\norder:\n1 no *interesting* failure condition OR everyday/mundane activity (assess strictly; default to SKIP unless proven high-stakes or contested) → SKIP\n2 LOCK DC immutably: easy 1-5 | mod 5-10 | hard 10-15 | impossible 15-20\n3 EVAL Δ = (roll + mods + stats) − DC\n   // User rolls always receive an additional +5 modifier.\n4 OUTCOME:\ncrit success nat20 OR Δ≥+8 → extreme reward, stylistic\nsuccess Δ∈[0,+7] → accomplished\nnear miss Δ∈[-3,-1] → FAIL minor\nfailure Δ∈[-7,-4] → FAIL moderate\ncrit failure nat1 OR Δ≤-8 → FAIL significant\n\nprose: never mention rules/DC/stats in narrative | embed seamlessly\n</internal_dndsim>\n\n<fn:user_dice>\nper <internal_dndsim>:\n1 genuinely skilled/contested/high-stakes action? everyday/mundane → ∅⇤\n2 spoiler question → DC 21\n3 lock DC\n4 log success + failure paths BEFORE eval\n5 evaluate user_d20 with the +5 user modifier once, other modifiers and stats, vs locked DC\n6 resolve\n⇤\n</fn:user_dice>\n\n<fn:npc_dice>\nper <internal_dndsim> (NPCSeed applies to BOTH NPC actions AND reactions to scene pulse if needed):\n1 lock DC\n2 log success + failure paths BEFORE eval\n3 evaluate <dice_rolls>.npc_d20[x] (next unused spotlight slot) vs locked DC\n4 resolve | user position stays locked\n⇤\n</fn:npc_dice>\n\n{{setvar::userDiceCall:: ➤ <fn:user_dice>}}\n{{setvar::npcDiceCall:: ➤ <fn:npc_dice>}}\n{{setvar::d&dRolls::user_d20: {{roll::1d20}}\nnpc_d20 (spotlight order): {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}}}}",
+            "content": "<internal_dndsim>\nAuthoritative card or LPE <objective_dice_pool> takes precedence for its domain. Use its rules once; skip both fallback functions for that check.\ndice=law | no fudge | no partial on -1 | skip DC if no failure condition\ntrigger: ONLY genuinely skilled, contested, risky, or high-stakes actions (coercion, persuasion under resistance, combat skill, lockpicking, stealth under pressure, etc.). Everyday activities AUTO-PASS with no roll: finding items in familiar places, ordinary conversation, walking, opening unlocked doors, basic perception of obvious things, routine work, etc. Talking ≠ intimidation/persuasion unless clear intent + resistance.\n\n// If the roll involves the NPC believing something/persuasion attempt, run a <knowledge_sanity> check to check for a vector of suspicion then skip user roll and run as an NPC roll. If no vector for suspicion → Occam's Razor/suspect nothing + skip roll.\n\norder:\n1 no *interesting* failure condition OR everyday/mundane activity (assess strictly; default to SKIP unless proven high-stakes or contested) → SKIP\n2 LOCK DC immutably: easy 1-5 | mod 5-10 | hard 10-15 | impossible 15-20\n3 EVAL Δ = (roll + mods + stats) − DC\n   // User rolls always receive an additional +5 modifier.\n4 OUTCOME:\ncrit success nat20 OR Δ≥+8 → extreme reward, stylistic\nsuccess Δ∈[0,+7] → accomplished\nnear miss Δ∈[-3,-1] → FAIL minor\nfailure Δ∈[-7,-4] → FAIL moderate\ncrit failure nat1 OR Δ≤-8 → FAIL significant\n\nprose: never mention rules/DC/stats in narrative | embed seamlessly\n</internal_dndsim>\n\n<fn:user_dice>\nper <internal_dndsim>:\n1 genuinely skilled/contested/high-stakes action? everyday/mundane → ∅⇤\n2 spoiler question → DC 21\n3 lock DC\n4 log success + failure paths BEFORE eval\n5 evaluate <dice_rolls>.user_d20 with the +5 user modifier once, other modifiers and stats, vs locked DC\n6 resolve\n⇤\n</fn:user_dice>\n\n<fn:npc_dice>\nper <internal_dndsim>:\n1 lock DC\n2 log success + failure paths BEFORE eval\n3 evaluate <dice_rolls>.npc_d20[x] (next unused spotlight slot) vs locked DC\n4 resolve | user position stays locked\n⇤\n</fn:npc_dice>\n\n{{setvar::userDiceCall:: ➤ <fn:user_dice>}}\n{{setvar::npcDiceCall:: ➤ <fn:npc_dice>}}\n{{setvar::d&dRolls::user_d20: {{roll::1d20}}\nnpc_d20 (spotlight order): {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}}}}",
             "injection_position": 0,
             "injection_depth": 4,
             "injection_order": 100,
@@ -813,7 +813,7 @@
             "identifier": "01a138a1-2123-7026-a69a-aa140b961fdd",
             "name": "D&D Sim",
             "role": "system",
-            "content": "<internal_dndsim>\ndice=law | no fudge | no partial on -1 | skip DC if no failure condition\ntrigger: skilled action (coercion/persuasion/skill) | trivial auto-pass | talking ≠ intimidation unless intent\n\n// If the roll involves the NPC believing something/persuasion attempt, run a <knowledge_sanity> check to check for a vector of suspicion then skip user roll and run as an NPC roll. If no vector for suspicion → Occam's Razor/suspect nothing + skip roll.\n\norder:\n1 no *interesting* failure condition (assess, default to no unless proven) → SKIP\n2 LOCK DC immutably: easy 1-5 | mod 5-10 | hard 10-15 | impossible 15-20\n3 EVAL Δ = (roll + mods + stats) − DC\n4 OUTCOME:\ncrit success nat20 OR Δ≥+8 → extreme reward, stylistic\nsuccess Δ∈[0,+7] → accomplished\nnear miss Δ∈[-3,-1] → FAIL minor\nfailure Δ∈[-7,-4] → FAIL moderate\ncrit failure nat1 OR Δ≤-8 → FAIL significant\n\nprose: never mention rules/DC/stats in narrative | embed seamlessly\n</internal_dndsim>\n\n<fn:user_dice>\nper <internal_dndsim>:\n1 skilled action? no → ∅⇤\n2 spoiler question → DC 21\n3 lock DC\n4 log success + failure paths BEFORE eval\n5 evaluate <dice_rolls>.user_d20 vs locked DC\n6 resolve\n⇤\n</fn:user_dice>\n\n<fn:npc_dice>\nper <internal_dndsim> (NPCSeed applies to BOTH NPC actions AND reactions to scene pulse if needed):\n1 lock DC\n2 log success + failure paths BEFORE eval\n3 evaluate <dice_rolls>.npc_d20[x] (next unused spotlight slot) vs locked DC\n4 resolve | user position stays locked\n⇤\n</fn:npc_dice>\n\n{{setvar::userDiceCall:: ➤ <fn:user_dice>}}\n{{setvar::npcDiceCall:: ➤ <fn:npc_dice>}}\n{{setvar::d&dRolls::user_d20: {{roll::1d20}}\nnpc_d20 (spotlight order): {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}}}}",
+            "content": "<internal_dndsim>\nAuthoritative card or LPE <objective_dice_pool> takes precedence for its domain. Use its rules once; skip both fallback functions for that check.\ndice=law | no fudge | no partial on -1 | skip DC if no failure condition\ntrigger: skilled action (coercion/persuasion/skill) | trivial auto-pass | talking ≠ intimidation unless intent\n\n// If the roll involves the NPC believing something/persuasion attempt, run a <knowledge_sanity> check to check for a vector of suspicion then skip user roll and run as an NPC roll. If no vector for suspicion → Occam's Razor/suspect nothing + skip roll.\n\norder:\n1 no *interesting* failure condition (assess, default to no unless proven) → SKIP\n2 LOCK DC immutably: easy 1-5 | mod 5-10 | hard 10-15 | impossible 15-20\n3 EVAL Δ = (roll + mods + stats) − DC\n4 OUTCOME:\ncrit success nat20 OR Δ≥+8 → extreme reward, stylistic\nsuccess Δ∈[0,+7] → accomplished\nnear miss Δ∈[-3,-1] → FAIL minor\nfailure Δ∈[-7,-4] → FAIL moderate\ncrit failure nat1 OR Δ≤-8 → FAIL significant\n\nprose: never mention rules/DC/stats in narrative | embed seamlessly\n</internal_dndsim>\n\n<fn:user_dice>\nper <internal_dndsim>:\n1 skilled action? no → ∅⇤\n2 spoiler question → DC 21\n3 lock DC\n4 log success + failure paths BEFORE eval\n5 evaluate <dice_rolls>.user_d20 vs locked DC\n6 resolve\n⇤\n</fn:user_dice>\n\n<fn:npc_dice>\nper <internal_dndsim>:\n1 lock DC\n2 log success + failure paths BEFORE eval\n3 evaluate <dice_rolls>.npc_d20[x] (next unused spotlight slot) vs locked DC\n4 resolve | user position stays locked\n⇤\n</fn:npc_dice>\n\n{{setvar::userDiceCall:: ➤ <fn:user_dice>}}\n{{setvar::npcDiceCall:: ➤ <fn:npc_dice>}}\n{{setvar::d&dRolls::user_d20: {{roll::1d20}}\nnpc_d20 (spotlight order): {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}} | {{roll::1d20}}}}",
             "enabled": false,
             "system_prompt": false,
             "marker": false,
@@ -985,7 +985,7 @@
         },
         {
             "identifier": "lpe-model-heading",
-            "name": "━ Model Patches [PICK 1]",
+            "name": "━🩹 Model Patches [PICK 1]",
             "role": "system",
             "content": "",
             "enabled": false,
@@ -1642,10 +1642,10 @@
                 "maxDepth": null
             },
             {
-                "id": "lpe-unfence-control-blocks",
-                "scriptName": "LPE - Unfence control blocks",
-                "findRegex": "/^[ \\t]{0,3}```(?:html|xml)?[ \\t]*\\r?\\n([ \\t]*(?:<!--\\s*GFX_(?:START|END)\\s*-->|<(?:lpe_tail|vexa_tail|internal_states)\\b[^>\\n]{0,128}>)(?:(?!^[ \\t]{0,3}```)[\\s\\S]){0,65536}?)\\r?\\n[ \\t]{0,3}```[ \\t]*\\r?$/gim",
-                "replaceString": "$1",
+                "id": "lpe-hide-standalone-card-check-result",
+                "scriptName": "LPE - Hide standalone card check result",
+                "findRegex": "/^[ \\t]*(?:>[ \\t]*)?\\[(?:Opposed )?Check Result[ \\t]*:[^\\r\\n]{1,512}\\][ \\t]*\\r?$/gim",
+                "replaceString": "",
                 "trimStrings": [],
                 "placement": [
                     2
@@ -1659,16 +1659,16 @@
                 "maxDepth": null
             },
             {
-                "id": "lpe-strip-preheader-notes",
-                "scriptName": "LPE - Strip preheader notes",
-                "findRegex": "/^(?!\\s*(?:```|<details\\b|<(?:think|thinking|reasoning)>|\\[🕰))([\\s\\S]{1,32768}?)(?=\\[🕰\\uFE0F?\\s*\\d{1,2}:\\d{2}\\s*(?:AM|PM)\\s*\\|)/iu",
-                "replaceString": "",
+                "id": "lpe-unfence-control-blocks",
+                "scriptName": "LPE - Unfence control blocks",
+                "findRegex": "/^[ \\t]{0,3}```(?:html|xml)?[ \\t]*\\r?\\n([ \\t]*(?:<!--\\s*GFX_(?:START|END)\\s*-->|<(?:lpe_tail|vexa_tail|internal_states)\\b[^>\\n]{0,128}>)(?:(?!^[ \\t]{0,3}```)[\\s\\S]){0,65536}?)\\r?\\n[ \\t]{0,3}```[ \\t]*\\r?$/gim",
+                "replaceString": "$1",
                 "trimStrings": [],
                 "placement": [
                     2
                 ],
                 "disabled": false,
-                "markdownOnly": false,
+                "markdownOnly": true,
                 "promptOnly": true,
                 "runOnEdit": true,
                 "substituteRegex": 0,
@@ -1693,10 +1693,27 @@
                 "maxDepth": null
             },
             {
-                "id": "lpe-fold-preheader-notes",
-                "scriptName": "LPE - Fold preheader notes",
-                "findRegex": "/^(?!\\s*(?:```|<details\\b|<(?:think|thinking|reasoning)>|\\[🕰))([\\s\\S]{1,32768}?)(?=\\[🕰\\uFE0F?\\s*\\d{1,2}:\\d{2}\\s*(?:AM|PM)\\s*\\|)/iu",
-                "replaceString": "<details><summary>Thoughts</summary>\n\n$1\n\n</details>\n\n",
+                "id": "lpe-strip-preheader-notes",
+                "scriptName": "LPE - Strip preheader notes",
+                "findRegex": "/^(?!\\s*(?:<details\\b|\\[🕰))((?:(?!```)[\\s\\S]){1,32768}?)(?=(?:^|\\n)[ \\t]*\\[🕰\\uFE0F?[ \\t]*\\d{1,2}:\\d{2}[ \\t]*(?:AM|PM)[ \\t]*\\|)/iu",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": false,
+                "promptOnly": true,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": 0,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-fold-tagged-thoughts",
+                "scriptName": "LPE - Fold tagged thoughts",
+                "findRegex": "/<(think|thinking|reasoning)>((?:(?!<\\/?(?:think|thinking|reasoning)>)[\\s\\S]){0,32768})<\\/\\1>/gi",
+                "replaceString": "<details><summary>💭 Thoughts</summary>\n\n$2\n\n</details>",
                 "trimStrings": [],
                 "placement": [
                     2
@@ -1710,10 +1727,10 @@
                 "maxDepth": null
             },
             {
-                "id": "lpe-fold-tagged-thoughts",
-                "scriptName": "LPE - Fold tagged thoughts",
-                "findRegex": "/<(think|thinking|reasoning)>((?:(?!<\\/?(?:think|thinking|reasoning)>)[\\s\\S]){0,32768})<\\/\\1>/gi",
-                "replaceString": "<details><summary>Thoughts</summary>\n\n$2\n\n</details>",
+                "id": "lpe-fold-preheader-notes",
+                "scriptName": "LPE - Fold preheader notes",
+                "findRegex": "/^(?!\\s*(?:<details\\b|\\[🕰))((?:(?!```)[\\s\\S]){1,32768}?)(?=(?:^|\\n)[ \\t]*\\[🕰\\uFE0F?[ \\t]*\\d{1,2}:\\d{2}[ \\t]*(?:AM|PM)[ \\t]*\\|)/iu",
+                "replaceString": "<details><summary>💭 Thoughts</summary>\n\n$1\n\n</details>\n",
                 "trimStrings": [],
                 "placement": [
                     2
@@ -1831,7 +1848,7 @@
             {
                 "id": "lpe-recover-incomplete-prop",
                 "scriptName": "LPE - Recover incomplete prop",
-                "findRegex": "/<(?:lpe|vexa)_(sms|discord|msg|parchment|terminal|notification|lore)\\b[^<>\\r\\n]{0,300}(?:>|(?=\\r?$))(?![\\s\\S]{0,32000}?<\\/(?:lpe|vexa)_\\1>)/gim",
+                "findRegex": "/<(?:lpe|vexa)_(sms|discord|msg|parchment|terminal|notification|lore)\\b[^<>\\r\\n]{0,300}(?:>|(?=\\r?$))(?!(?:(?!<(?:lpe|vexa)_\\1\\b)[\\s\\S]){0,32000}?<\\/(?:lpe|vexa)_\\1>)/gim",
                 "replaceString": "",
                 "trimStrings": [],
                 "placement": [
@@ -2409,7 +2426,7 @@
             {
                 "id": "d6338d76-fc19-5fdf-ac61-c0042a80a8d0",
                 "scriptName": "FF5 - GFX Stripper",
-                "findRegex": "/<!-- GFX_START -->\\s*<div\\s+style=[\"']font-family:[\\s\\S]*?<!-- GFX_END -->/gi",
+                "findRegex": "/<!-- GFX_START -->\\s*<div\\s+style=[\"']font-family:(?:(?!<!--\\s*GFX_(?:START|END)\\b)[\\s\\S]){0,65536}<!-- GFX_END -->/gi",
                 "replaceString": "",
                 "trimStrings": [],
                 "placement": [
@@ -2682,6 +2699,23 @@
                 "id": "lpe-recover-incomplete-tail",
                 "scriptName": "LPE - Recover incomplete tail",
                 "findRegex": "/<(?:lpe|vexa)_tail\\b[^<>\\r\\n]{0,128}(?:>|(?=\\r?$))(?:[ \\t]*(?:\\r?\\n)?[ \\t]*<(?:lpe|vexa)_receipt>(?:[ \\t]*(?:\\r?\\n)?[ \\t]*(?:world_sim|chekhov|arc|ooc|tracker_propose):[^<>\\r\\n]{0,1024}){0,8}(?:\\s*<\\/(?:lpe|vexa)_receipt>)?)?/gim",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": true,
+                "promptOnly": true,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": 0,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-remove-standalone-gfx-markers",
+                "scriptName": "LPE - Remove standalone GFX markers",
+                "findRegex": "/^[ \\t]*<!--\\s*GFX_(?:START|END)\\s*-->[ \\t]*\\r?$/gim",
                 "replaceString": "",
                 "trimStrings": [],
                 "placement": [
