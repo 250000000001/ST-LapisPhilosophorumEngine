@@ -41,6 +41,13 @@ import {
 } from './src/ejsEngine.js';
 import { createCardBridgeHost } from './src/cardBridge.js';
 import { installHljsGuard, uninstallHljsGuard, createCardRenderer, shouldYieldRenderer } from './src/cardRenderer.js';
+import {
+    extractChoices,
+    parseChoiceCommand,
+    resolveChoiceAction,
+    mergeChoiceIntoDraft,
+    renderChoicesHtml,
+} from './src/choices.js';
 import { refreshAllHudCards, alignAllHudThemes } from './src/hud.js';
 import { openStateEditorModal } from './src/editor.js';
 import { injectSettingsUI, syncSettingsUI } from './src/settingsUi.js';
@@ -106,6 +113,8 @@ const DEFAULT_SETTINGS = Object.freeze({
     hudDefaultCollapsed: true,
     showInlineChanges: true,
     spatialGrounding: true,
+    choicesEnabled: true,
+    choicesAppend: true,
     pinNotebookRules: true,
     enforceMatrixStepCap: true,
     allowTrackerProposals: true,
@@ -286,6 +295,145 @@ jQuery(() => {
         if (!btn) return false;
         btn.click();
         return true;
+    }
+
+    function toast(level, text) {
+        const fn = window.toastr?.[level] || window.toastr?.info;
+        fn?.(text, DISPLAY_TITLE);
+    }
+
+    function choicesForMessage(mesId) {
+        const chat = getContextSafe().chat || [];
+        const msg = Number.isFinite(mesId) ? chat[mesId] : null;
+        return extractChoices(String(msg?.mes || '')).choices;
+    }
+
+    function findLastChoices() {
+        const chat = getContextSafe().chat || [];
+        for (let i = chat.length - 1; i >= 0; i--) {
+            if (!chat[i] || chat[i].is_user) continue;
+            const choices = extractChoices(String(chat[i].mes || '')).choices;
+            if (choices.length) return { mesId: i, choices };
+        }
+        return null;
+    }
+
+    function applyChoice(index, action = 'fill', mesId = null) {
+        const settings = getSettings();
+        if (!settings.enabled || settings.choicesEnabled === false) return false;
+        const choices = Number.isFinite(mesId) ? choicesForMessage(mesId) : (findLastChoices()?.choices || []);
+        const resolved = resolveChoiceAction(index, choices, action);
+        if (!resolved.ok) {
+            toast('warning', resolved.error === 'choice-out-of-range'
+                ? 'That choice is no longer available.'
+                : 'No usable choice found in the last reply.');
+            return false;
+        }
+        const ta = document.getElementById('send_textarea');
+        const draft = ta ? String(ta.value || '') : '';
+        const nextText = mergeChoiceIntoDraft(draft, resolved.text, {
+            append: settings.choicesAppend !== false,
+        });
+        if (!fillChatComposer(nextText)) return false;
+        if (resolved.action === 'send') {
+            setTimeout(() => clickChatSend(), 30);
+        }
+        return true;
+    }
+
+    function runChoiceInput(raw, fallbackAction = 'fill') {
+        const found = findLastChoices();
+        if (!found) {
+            toast('warning', 'No choices found in the last reply.');
+            return '';
+        }
+        const text = String(raw ?? '').trim();
+        let index = -1;
+        let action = fallbackAction;
+        if (/^[1-9]\d*$/.test(text)) {
+            index = Number(text) - 1;
+        } else {
+            const parsed = parseChoiceCommand(text, found.choices);
+            index = parsed.index;
+            action = parsed.ok ? parsed.action : fallbackAction;
+        }
+        const resolved = resolveChoiceAction(index, found.choices, action);
+        if (!resolved.ok) {
+            toast('warning', 'Usage: /lpe-choice 1-3 (or /lpe-choose 1-3 to send).');
+            return '';
+        }
+        applyChoice(resolved.index, resolved.action, found.mesId);
+        return resolved.text;
+    }
+
+    function mountChoiceBars() {
+        const settings = getSettings();
+        const chatRoot = document.getElementById('chat');
+        if (!chatRoot) return 0;
+        const chat = getContextSafe().chat || [];
+        let mounted = 0;
+        for (const mesEl of chatRoot.querySelectorAll('.mes')) {
+            const mesId = Number(mesEl.getAttribute('mesid'));
+            const choices = Number.isFinite(mesId) ? choicesForMessage(mesId) : [];
+            const existing = mesEl.querySelector('.lpe-choice-bar');
+            if (!settings.enabled || settings.choicesEnabled === false || !choices.length) {
+                existing?.remove();
+                continue;
+            }
+            const signature = choices.join('\u0001');
+            if (existing && existing.getAttribute('data-lpe-choice-sig') === signature) {
+                mounted++;
+                continue;
+            }
+            existing?.remove();
+            const host = mesEl.querySelector('.mes_text');
+            if (!host) continue;
+            const holder = document.createElement('div');
+            holder.innerHTML = renderChoicesHtml(choices, { messageId: mesId });
+            const bar = holder.firstElementChild;
+            if (!bar) continue;
+            bar.setAttribute('data-lpe-choice-sig', signature);
+            host.after(bar);
+            mounted++;
+        }
+        return mounted;
+    }
+
+    function installChoiceDelegation() {
+        const root = document.getElementById('chat');
+        if (!root || root.dataset.lpeChoiceBound === '1') return;
+        root.dataset.lpeChoiceBound = '1';
+        root.addEventListener('click', (ev) => {
+            const btn = ev.target?.closest?.('.lpe-choice-btn, .lpe-choice-send');
+            if (!btn) return;
+            const mesId = Number(btn.closest('.mes')?.getAttribute('mesid'));
+            const index = Number(btn.getAttribute('data-lpe-choice-index'));
+            const defaultAction = btn.getAttribute('data-lpe-choice-action') || 'fill';
+            const action = (ev.shiftKey || ev.ctrlKey || ev.metaKey) ? 'send' : defaultAction;
+            ev.preventDefault();
+            applyChoice(index, action, Number.isFinite(mesId) ? mesId : null);
+        });
+    }
+
+    function registerChoiceCommands() {
+        if (window.__lpeChoiceCommandsRegistered) return;
+        const ctx = getContextSafe();
+        const parser = ctx.SlashCommandParser || window.SlashCommandParser;
+        const SlashCommand = ctx.SlashCommand || window.SlashCommand;
+        if (!parser?.addCommandObject || !SlashCommand?.fromProps) return;
+        window.__lpeChoiceCommandsRegistered = true;
+        const build = (name, action, helpString) => SlashCommand.fromProps({
+            name,
+            helpString,
+            returns: 'choice text',
+            callback: (_namedArgs, unnamedArgs) => runChoiceInput(unnamedArgs, action),
+        });
+        try {
+            parser.addCommandObject(build('lpe-choice', 'fill', 'Fill the composer with choice N (1-3) from the last reply.'));
+            parser.addCommandObject(build('lpe-choose', 'send', 'Send choice N (1-3) from the last reply.'));
+        } catch (error) {
+            console.warn(`${LOG_PREFIX} Could not register choice slash commands:`, error);
+        }
     }
 
     const getStateForMesId = (mesId) => {
@@ -811,6 +959,7 @@ jQuery(() => {
     // Store lifecycle & swipe/edit/delete sync
     eventSource.on(event_types.MESSAGE_SWIPED, (mesId) => {
         store.onSwiped(mesId);
+        mountChoiceBars();
         scheduleHudRefresh(50);
     });
     if (event_types.MESSAGE_SWIPE_DELETED) {
@@ -827,6 +976,7 @@ jQuery(() => {
     });
     eventSource.on(event_types.MESSAGE_EDITED, () => {
         store.reconcile();
+        mountChoiceBars();
         scheduleHudRefresh(50);
     });
 
@@ -953,6 +1103,8 @@ jQuery(() => {
             appPopup?.refresh?.();
             scheduleHudRefresh(60);
             scheduleRendererRefresh(80, myEpoch);
+            installChoiceDelegation();
+            setTimeout(() => { if (myEpoch === chatEpoch) mountChoiceBars(); }, 300);
         }, 250);
     });
 
@@ -964,6 +1116,8 @@ jQuery(() => {
     ]) {
         if (evt) eventSource.on(evt, () => {
             seedEmbeddedCharacterInitVars();
+            installChoiceDelegation();
+            mountChoiceBars();
             scheduleHudRefresh(90);
             scheduleRendererRefresh(95);
         });
@@ -972,6 +1126,9 @@ jQuery(() => {
     function wireUi() {
         syncInstalledExternalShapes(getSettings().modelLibrary?.installed);
         applyReadingFont(getSettings());
+        registerChoiceCommands();
+        installChoiceDelegation();
+        mountChoiceBars();
         retryRuntime.syncButtons();
         appPopup?.mount?.();
         injectSettingsUI({

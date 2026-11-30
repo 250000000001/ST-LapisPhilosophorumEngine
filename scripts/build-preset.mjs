@@ -184,6 +184,21 @@ for (const [id, label, gate] of patches) {
     insertBefore('━Chain of Thought', `lpe-patch-${id}`, `Model Patch: ${label} [PICK 1: PATCH]`,
         instructions('Enable one patch for the story model.', `{{setvar::lpe_model_patch::${label}}}{{setvar::lpe_patch_gate::${gate}}}{{trim}}`), id === 'gemini');
 }
+insertBefore('Gemini Pacing Nerf', 'lpe-choices', 'Three Choices', instructions('Offer three concrete next actions as clickable choices at the end of narrative turns.',
+    `<three_choices>
+When the scene is in active play (not pure OOC, a closing summary, or an epilogue), end the narrative with exactly three distinct, concrete options {{user}} could take next. Write them as an <lpe_choices> block containing exactly three <choice> items.
+- Each choice is one short imperative clause (18 words or fewer), rooted in the current room, objects, and NPCs.
+- Offer genuinely different intents (for example confront, investigate, retreat or bargain); never restate the same beat.
+- Describe only the opening. Do NOT decide, narrate, or speak for {{user}}; avoid "you grab" style commands.
+- Place <lpe_choices> immediately after the final prose paragraph and immediately before <lpe_tail>. Never place it inside code blocks, <lpe_tail>, <lpe_receipt>, or after <!-- GFX_END -->.
+- Emit exactly this shape:
+<lpe_choices>
+<choice>Ask the ferryman what he saw at the pier.</choice>
+<choice>Search the sealed crate before the tide rises.</choice>
+<choice>Follow the watchman into the fog.</choice>
+</lpe_choices>
+Omit the block only when the scene closes or the user asked a pure OOC question.
+</three_choices>`), true);
 insertBefore('Gemini Pacing Nerf', 'lpe-lightning', 'Lightning Review ⚡', instructions('Optional review compression.',
     '{{setvar::lpe_lightning::Compress only [craft] and [spark] to ·-separated bullets of ≤12 words. Keep every [canon] check.}}{{trim}}'), false);
 insertBefore('Gemini Pacing Nerf', 'lpe-review', 'LPE Story Review', instructions('Run once before output.',
@@ -298,6 +313,16 @@ beforeRender.push(
     assistantRule('Strip preheader notes', preHeader, '', false, true),
     assistantRule('Fold tagged thoughts', thoughts, '<details><summary>💭 Thoughts</summary>\n\n$2\n\n</details>', true, false),
     assistantRule('Fold preheader notes', preHeader, '<details><summary>💭 Thoughts</summary>\n\n$1\n\n</details>\n', true, false),
+);
+// Choice markup is rendered as engine buttons, never as raw prose. Strip the whole
+// block from displayed text and from outgoing prompt history; an unclosed block before
+// the tail or end of message is also removed so a truncated reply cannot leak tags.
+beforeRender.push(
+    assistantRule('Hide three choices',
+        /<lpe_choices\b[^>]*>[\s\S]*?<\/lpe_choices\s*>/gi, '', true, true),
+    assistantRule('Recover incomplete three choices',
+        /[ \t]*(?:\r?\n)?<lpe_choices\b[^>]*>(?![\s\S]*?<\/lpe_choices\s*>)(?:(?!<\/(?:lpe|vexa)_tail\b)[\s\S])*?(?=<\/(?:lpe|vexa)_tail\b|$)/gim,
+        '', true, true),
 );
 // ST replacements are capture templates. Normalize only the expected attributes at
 // their declared positions; a quote followed by the next field or > is a delimiter.

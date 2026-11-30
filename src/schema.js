@@ -249,6 +249,7 @@ export function extractStoryProse(text) {
     if (typeof text !== 'string') return '';
     let out = normalizeBraille(text);
     out = out.replace(/<internal_states>[\s\S]*?<\/internal_states>/gi, '');
+    out = out.replace(/<lpe_choices\b[^>]*>[\s\S]*?<\/lpe_choices\s*>/gi, '');
     out = out.replace(/<(?:lpe|vexa)_tail>[\s\S]*?<\/(?:lpe|vexa)_tail>/gi, '');
     out = out.replace(/<!--\s*GFX_START\s*-->\s*<!--\s*GFX_END\s*-->/gi, '');
     out = out.replace(/<!--\s*GFX_(?:START|END)\s*-->\s*$/gi, '');

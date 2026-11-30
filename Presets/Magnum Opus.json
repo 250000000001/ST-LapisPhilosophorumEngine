@@ -1110,6 +1110,20 @@
             "injection_trigger": []
         },
         {
+            "identifier": "lpe-choices",
+            "name": "Three Choices",
+            "role": "system",
+            "content": "{{// Offer three concrete next actions as clickable choices at the end of narrative turns.}}{{trim}}\n<three_choices>\nWhen the scene is in active play (not pure OOC, a closing summary, or an epilogue), end the narrative with exactly three distinct, concrete options {{user}} could take next. Write them as an <lpe_choices> block containing exactly three <choice> items.\n- Each choice is one short imperative clause (18 words or fewer), rooted in the current room, objects, and NPCs.\n- Offer genuinely different intents (for example confront, investigate, retreat or bargain); never restate the same beat.\n- Describe only the opening. Do NOT decide, narrate, or speak for {{user}}; avoid \"you grab\" style commands.\n- Place <lpe_choices> immediately after the final prose paragraph and immediately before <lpe_tail>. Never place it inside code blocks, <lpe_tail>, <lpe_receipt>, or after <!-- GFX_END -->.\n- Emit exactly this shape:\n<lpe_choices>\n<choice>Ask the ferryman what he saw at the pier.</choice>\n<choice>Search the sealed crate before the tide rises.</choice>\n<choice>Follow the watchman into the fog.</choice>\n</lpe_choices>\nOmit the block only when the scene closes or the user asked a pure OOC question.\n</three_choices>",
+            "enabled": true,
+            "system_prompt": false,
+            "marker": false,
+            "injection_position": 0,
+            "injection_depth": 4,
+            "injection_order": 100,
+            "forbid_overrides": false,
+            "injection_trigger": []
+        },
+        {
             "identifier": "lpe-lightning",
             "name": "Lightning Review ⚡",
             "role": "system",
@@ -1544,6 +1558,10 @@
                     "enabled": false
                 },
                 {
+                    "identifier": "lpe-choices",
+                    "enabled": true
+                },
+                {
                     "identifier": "lpe-lightning",
                     "enabled": false
                 },
@@ -1741,6 +1759,40 @@
                 "runOnEdit": true,
                 "substituteRegex": 0,
                 "minDepth": null,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-hide-three-choices",
+                "scriptName": "LPE - Hide three choices",
+                "findRegex": "/<lpe_choices\\b[^>]*>[\\s\\S]*?<\\/lpe_choices\\s*>/gi",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": true,
+                "promptOnly": true,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": 0,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-recover-incomplete-three-choices",
+                "scriptName": "LPE - Recover incomplete three choices",
+                "findRegex": "/[ \\t]*(?:\\r?\\n)?<lpe_choices\\b[^>]*>(?![\\s\\S]*?<\\/lpe_choices\\s*>)(?:(?!<\\/(?:lpe|vexa)_tail\\b)[\\s\\S])*?(?=<\\/(?:lpe|vexa)_tail\\b|$)/gim",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": true,
+                "promptOnly": true,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": 0,
                 "maxDepth": null
             },
             {

@@ -4927,3 +4927,142 @@ body.lpe-rail-docked-left .lpe-rail-tip {
         transform: none;
     }
 }
+
+/* ── Three Choices (Magnum Opus end-of-turn buttons) ───────────────────── */
+.lpe-choice-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin: 10px 0 2px;
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid var(--lpe-hairline, rgba(219, 219, 214, 0.14));
+    background: color-mix(in srgb, var(--lpe-bg-elevated, rgba(46, 46, 52, 0.88)) 72%, transparent);
+    box-shadow: var(--lpe-spec, inset 0 1px 0 rgba(255, 255, 255, 0.06));
+    font-family: var(--lpe-font-sans, system-ui, sans-serif);
+}
+
+.lpe-choice-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 4px 1px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--lpe-text-muted, #9d9d9d);
+}
+
+.lpe-choice-heading::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--lpe-accent-1, #9ad6cf);
+}
+
+.lpe-choice-row {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 0;
+}
+
+.lpe-choice-btn {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    padding: 9px 11px;
+    text-align: left;
+    cursor: pointer;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 25%, transparent);
+    background: color-mix(in srgb, var(--lpe-bg-elevated, rgba(46, 46, 52, 0.88)) 82%, transparent);
+    color: var(--lpe-text, #dbdbd6);
+    font: inherit;
+    font-size: 0.88rem;
+    line-height: 1.42;
+    transition: border-color 0.16s var(--lpe-ease, ease), background-color 0.16s var(--lpe-ease, ease), transform 0.16s var(--lpe-ease, ease);
+}
+
+.lpe-choice-btn:hover {
+    border-color: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 62%, transparent);
+    background: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 11%, var(--lpe-bg-elevated, rgba(46, 46, 52, 0.88)));
+    transform: translateY(-1px);
+}
+
+.lpe-choice-btn:active {
+    transform: translateY(0);
+}
+
+.lpe-choice-btn:focus-visible,
+.lpe-choice-send:focus-visible {
+    outline: 2px solid var(--lpe-accent-1, #9ad6cf);
+    outline-offset: 2px;
+}
+
+.lpe-choice-num {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.45em;
+    height: 1.45em;
+    border-radius: 50%;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--lpe-accent-1, #9ad6cf);
+    background: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 16%, transparent);
+}
+
+.lpe-choice-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.lpe-choice-send {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.35rem;
+    cursor: pointer;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 22%, transparent);
+    background: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 8%, transparent);
+    color: var(--lpe-accent-1, #9ad6cf);
+    font-size: 0.8rem;
+    transition: border-color 0.16s var(--lpe-ease, ease), background-color 0.16s var(--lpe-ease, ease);
+}
+
+.lpe-choice-send:hover {
+    border-color: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 58%, transparent);
+    background: color-mix(in srgb, var(--lpe-accent-1, #9ad6cf) 18%, transparent);
+}
+
+@media (max-width: 640px) {
+    .lpe-choice-bar {
+        padding: 8px;
+    }
+    .lpe-choice-btn {
+        padding: 8px 9px;
+        font-size: 0.84rem;
+    }
+    .lpe-choice-send {
+        width: 2.1rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lpe-choice-btn,
+    .lpe-choice-send {
+        transition: none;
+    }
+    .lpe-choice-btn:hover {
+        transform: none;
+    }
+}

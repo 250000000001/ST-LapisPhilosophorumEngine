@@ -11,6 +11,7 @@
  */
 
 import { serializeInternalStates } from './parser.js';
+import { stripChoicesFromMessage } from './choices.js';
 import {
     hasEjsTags,
     shouldYieldEjs,
@@ -55,6 +56,8 @@ export const INCOMPLETE_TAIL = /<(?:lpe|vexa)_tail\b[^<>\r\n]{0,128}(?:>|(?=\r?$
 export function stripStateAndTailFromMessage(content) {
     if (typeof content !== 'string' || !content) return content;
     let out = content;
+    // Strip interactive choice blocks from history so raw <choice> tags never reach the model.
+    out = stripChoicesFromMessage(out);
     // Strip <internal_states>...</internal_states> (plus optional wrapping GFX_START/END)
     out = out.replace(/<!--[\s\u2800]*GFX_START[\s\u2800]*-->\s*<internal_states\b[^>]*>[\s\S]*?<\/internal_states\s*>\s*<!--[\s\u2800]*GFX_END[\s\u2800]*-->/gi, '');
     out = out.replace(/<internal_states\b[^>]*>[\s\S]*?<\/internal_states\s*>\s*(?:<!--[\s\u2800]*GFX_END[\s\u2800]*-->)?/gi, '');
