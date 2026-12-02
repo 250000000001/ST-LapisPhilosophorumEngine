@@ -503,7 +503,7 @@ function refreshSingleHudCard($mes, ctx) {
     const $mesText = $mes.find('.mes_text').first();
     hideLpeTailInMessageEl($mesText);
 
-    const { uid, seq } = getMessageStamp(msg);
+    const { uid, seq } = typeof store.resolveMessageStamp === 'function' ? store.resolveMessageStamp(msg, mesId) : getMessageStamp(msg);
     const swipe = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
     const entry = uid ? store.getEntryFor(uid, swipe) : null;
     const step = uid ? store.getStep(uid, tl) : null;
