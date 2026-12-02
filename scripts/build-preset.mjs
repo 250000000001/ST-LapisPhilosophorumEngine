@@ -221,8 +221,6 @@ preset.prompts = order.map(({ identifier }) => byId(identifier));
 // 7. Prune obsolete <internal_states> HUD display & state-capping regexes while keeping ALL
 //    prose, voice, tone, kinetic, prop, lore, Braille, GFX-stripper, and reasoning-delete scripts.
 const KEEP_REGEX_PATTERNS = [
-    /^Internal States Prompt Cleaner/i,
-    /^71 - Internal States Prompt Cleaner/i,
     /^ShieldGemma deobfuscation/i,
     /^05 - Voice: Tag Close/i,
     /^\d+ - Voice:/i,
@@ -304,6 +302,16 @@ const beforeRender = [
         /^[ \t]{0,3}```(?:html|xml)?[ \t]*\r?\n([ \t]*(?:<!--\s*GFX_(?:START|END)\s*-->|<(?:lpe_tail|vexa_tail|internal_states)\b[^>\n]{0,128}>)(?:(?!^[ \t]{0,3}```)[\s\S]){0,65536}?)\r?\n[ \t]{0,3}```[ \t]*\r?$/gim,
         '$1', true, true),
 ];
+// Stop at the next control block or end of reply if streaming cut off a closer.
+// The body consumes one character per repetition and never crosses a boundary.
+const snapshotBlock = /<internal_states(?=[\s>])[^<>\r\n]{0,128}(?<!\/)>(?:(?!<\/?internal_states\b|<!--[\t ]{0,16}GFX_(?:START|END)\b)[\s\S]){0,65536}(?:<\/internal_states[\t ]{0,16}>|(?=<internal_states\b|<!--[\t ]{0,16}GFX_(?:START|END)\b|$))/gi;
+const stateSection = /<(state:[a-z_][a-z0-9_]{0,31})(?=[\s>])[^<>\r\n]{0,128}(?<!\/)>(?:(?!<\/?state:[a-z_]|<\/?internal_states\b|<!--[\t ]{0,16}GFX_(?:START|END)\b)[\s\S]){0,65536}(?:<\/\1[\t ]{0,16}>|(?=<state:[a-z_]|<\/?internal_states\b|<!--[\t ]{0,16}GFX_(?:START|END)\b|$))/gi;
+beforeRender.push(
+    assistantRule('Hide internal states', snapshotBlock, '', true, false),
+    assistantRule('Hide bare state sections', stateSection, '', true, false),
+    assistantRule('Strip internal states from prompt', snapshotBlock, '', false, true),
+    assistantRule('Strip bare state sections from prompt', stateSection, '', false, true),
+);
 // Handle untagged reasoning only ahead of the actual clock header. Match it first to
 // avoid creating nested disclosures when the model mixes plain and tagged notes.
 const preHeader = /^(?!\s*(?:<details\b|\[🕰))((?:(?!```)[\s\S]){1,32768}?)(?=(?:^|\n)[ \t]*\[🕰\uFE0F?[ \t]*\d{1,2}:\d{2}[ \t]*(?:AM|PM)[ \t]*\|)/iu;

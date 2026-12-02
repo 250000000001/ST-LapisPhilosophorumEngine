@@ -1,9 +1,15 @@
 import { freezeData } from '../packages/manifest.js';
+import { stripLeakedStateBlocks } from '../../stateLeak.js';
+
+export { stripLeakedStateBlocks };
 
 const tags = new Set(['think', 'thinking', 'internal_states', 'lpe_tail', 'vexa_tail',
     'lpe_receipt', 'vexa_receipt', 'state:vent', 'updatevariable', 'jsonpatch', 'update',
-    'analysis', 'lpe_choices', 'vexa_choices']);
-const maxReplyChars = 262144;
+    'analysis', 'lpe_choices', 'vexa_choices', 'state:world', 'state:locations', 'state:entity_state',
+    'state:onscreen', 'state:offscreen_agendas', 'state:entitymem', 'state:thoughts', 'state:dam',
+    'state:pair', 'state:tracks', 'state:arc', 'state:chekhov', 'state:inv', 'state:story_notes',
+    'state:notebook', 'state:custom_trackers', 'state:health', 'state_bar', 'action_info']);
+const maxReplyChars = 2097152;
 const markup = /<(\/?)([a-z_][a-z0-9_:-]*)(?=[\s/>]|$)(?:[^<>]*?>|[^<>]*)/iy;
 const partial = /^<\/?([a-z_][a-z0-9_:-]*)?$/i;
 const marker = /<!--[\s\u2800]*GFX_(START|END)[\s\u2800]*-->/iy;
@@ -143,7 +149,7 @@ export function parseEnvelope(text) {
         parts.push(text.slice(start));
     }
     if (lpeTail) lpeTail.hasGfxEnd = hasGfxEnd;
-    return freezeData({ visibleText: parts.join('').replace(/\n{3,}/g, '\n\n').trimEnd(),
+    return freezeData({ visibleText: stripLeakedStateBlocks(parts.join('')).replace(/\n{3,}/g, '\n\n').trimEnd(),
         reasoning, inlineSnapshot, lpeTail, updateVariable, textHash, hasGfxEnd, incomplete });
 }
 

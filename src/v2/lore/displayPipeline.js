@@ -1,7 +1,9 @@
 import { copyJson } from '../schema/paths.js';
 import { freezeData } from '../packages/manifest.js';
 
-export const INTERNAL_BLOCK_TAGS = Object.freeze(['UpdateVariable', 'update', 'lpe_tail', 'vexa_tail']);
+export const INTERNAL_BLOCK_TAGS = Object.freeze(['UpdateVariable', 'update', 'lpe_tail', 'vexa_tail',
+    'internal_states', 'lpe_receipt', 'vexa_receipt', 'state:vent', 'state:world', 'state:locations', 'state:entity_state',
+    'lpe_choices', 'vexa_choices']);
 export const DEFAULT_WIDGET_TAGS = Object.freeze(['lpe-widget', 'lpe_widget', 'widget-mount']);
 
 const VALID_PASSES = new Set(['display', 'prompt']);

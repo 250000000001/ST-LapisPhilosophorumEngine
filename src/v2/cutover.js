@@ -6,7 +6,8 @@ const clock = 'lpe-live-clock';
 const storySections = ['world', 'inv', 'story_notes', 'tracks', 'arc', 'entity_state', 'locations',
     'onscreen', 'offscreen_agendas', 'thoughts', 'health', 'custom_trackers', 'tracker_proposals',
     'entityMem', 'dam', 'pair', 'notebook'];
-const coreCapabilities = ['state.write', 'state.read', 'state.propose', 'prefs.read', 'prefs.write', 'media.resolve', 'ui.surface'];
+const coreCapabilities = ['state.write', 'state.read', 'state.propose', 'prefs.read', 'prefs.write', 'media.resolve', 'ui.surface',
+    'host.stage-input', 'host.submit-input'];
 const swipe = (type, extra = {}) => ({ scope: 'swipe', type, ...extra });
 const set = (path, value) => ({ op: 'set', path, value });
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -368,11 +369,14 @@ export function createCutoverController({
             if (!output.ok) return output;
             const before = api.read(identity, 'swipe', '');
             const correlate = { ...generationRecord, textHash: output.textHash };
+            const snapshot = parseSnapshot?.(output.envelope.inlineSnapshot?.raw ?? replyText);
+            const snapshotTurn = snapshot?.world?.ct;
+            const nextTurn = (before.world?.ct ?? 0) + (alreadyAccepted ? 0 : 1);
             const turn = generation.stageProposal({ ...correlate, producerId: clock, idempotencyKey: 'live-clock:' + generationRecord.generationId,
-                observation: { turn: (before.world?.ct ?? 0) + (alreadyAccepted ? 0 : 1), branch } });
+                observation: { turn: Number.isSafeInteger(snapshotTurn) && snapshotTurn > 0
+                    ? Math.max(nextTurn, snapshotTurn) : nextTurn, branch } });
             if (!turn.ok) return turn;
 
-            const snapshot = output.envelope.inlineSnapshot && parseSnapshot?.(output.envelope.inlineSnapshot.raw);
             const observation = snapshot ? clerkStoryCommands(before, snapshot) : runClerk
                 ? await runClerk({ identity, index, swipe, replyText, envelope: output.envelope, previous: before })
                 : null;
@@ -405,7 +409,8 @@ export function createCutoverController({
             widgetId = owner + '-inline-' + registered.size;
             api.widgets.registerWidget({ id: widgetId, packageId: owner, html,
                 allowedSurfaces: ['inline'], defaultSurface: 'inline',
-                capabilities: ['state.read', 'state.propose', 'prefs.read', 'prefs.write', 'media.resolve', 'ui.surface'],
+                capabilities: ['state.read', 'state.propose', 'prefs.read', 'prefs.write', 'media.resolve', 'ui.surface',
+                    'host.stageInput', 'host.submitInput'],
                 readPaths: storySections.map(key => '/' + key).concat('/card_vars'), proposePaths: ['/card_vars'] });
             registered.set(html, widgetId);
         }
@@ -419,10 +424,14 @@ export function createCutoverController({
             for (const spec of candidates.slice(-6)) {
                 keep.add(spec.mountId);
                 const old = mounts.get(spec.mountId);
+                const revision = spec.identity ? api.revision(spec.identity) : undefined;
                 if (old?.target === spec.target && old.html === spec.html && same(old.identity, spec.identity) &&
-                    api.widgets.touchMount(spec.mountId)) continue;
-                if (old) api.widgets.unmount(spec.mountId, 'updated');
-                if (mountInlineWidget(spec)) mounts.set(spec.mountId, spec);
+                    old.revision === revision && api.widgets.touchMount(spec.mountId)) continue;
+                if (old) {
+                    api.widgets.unmount(spec.mountId, 'updated');
+                    mounts.delete(spec.mountId);
+                }
+                if (mountInlineWidget(spec)) mounts.set(spec.mountId, { ...spec, revision });
             }
         }
         for (const id of mounts.keys()) {
@@ -535,14 +544,22 @@ export function createCutoverWidgetHost({ window: win, document, getApi, isEnabl
         const entry = [...frames].find(([, frame]) => frame.contentWindow === event.source);
         if (!entry) return;
         const [id, frame] = entry;
+        if (frames.get(id) !== frame || !frame.isConnected) return;
         const api = getApi();
         if (!api) return;
-        const result = api.widgets.handleRpc(message, { source: event.source });
-        if (result?.code !== 'CONFIRMATION_REQUIRED' || message.method !== 'host.submitInput') return;
+        const submit = message.method === 'host.submitInput' || message.method === 'submitInput';
         const text = message.payload?.text;
-        if (typeof text !== 'string' || !text.trim()) return;
+        const hasText = typeof text === 'string' && Boolean(text.trim());
+        if (submit && hasText && getSettings?.()?.rendererAllowAutoSend !== false) {
+            closeConfirmation(id);
+            api.widgets.handleRpc(message, { source: event.source, userGesture: true, confirmed: true });
+            return;
+        }
+        const result = api.widgets.handleRpc(message, { source: event.source });
+        if (result?.code !== 'CONFIRMATION_REQUIRED' || !submit || !hasText) return;
         closeConfirmation(id);
         const bar = document.createElement('div');
+        bar.className = 'lpe-card-confirm-bar';
         const preview = document.createElement('span');
         preview.textContent = 'Send from card: ' + text.slice(0, 180);
         const button = document.createElement('button');

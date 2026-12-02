@@ -1694,6 +1694,74 @@
                 "maxDepth": null
             },
             {
+                "id": "lpe-hide-internal-states",
+                "scriptName": "LPE - Hide internal states",
+                "findRegex": "/<internal_states(?=[\\s>])[^<>\\r\\n]{0,128}(?<!\\/)>(?:(?!<\\/?internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b)[\\s\\S]){0,65536}(?:<\\/internal_states[\\t ]{0,16}>|(?=<internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b|$))/gi",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": true,
+                "promptOnly": false,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": null,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-hide-bare-state-sections",
+                "scriptName": "LPE - Hide bare state sections",
+                "findRegex": "/<(state:[a-z_][a-z0-9_]{0,31})(?=[\\s>])[^<>\\r\\n]{0,128}(?<!\\/)>(?:(?!<\\/?state:[a-z_]|<\\/?internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b)[\\s\\S]){0,65536}(?:<\\/\\1[\\t ]{0,16}>|(?=<state:[a-z_]|<\\/?internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b|$))/gi",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": true,
+                "promptOnly": false,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": null,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-strip-internal-states-from-prompt",
+                "scriptName": "LPE - Strip internal states from prompt",
+                "findRegex": "/<internal_states(?=[\\s>])[^<>\\r\\n]{0,128}(?<!\\/)>(?:(?!<\\/?internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b)[\\s\\S]){0,65536}(?:<\\/internal_states[\\t ]{0,16}>|(?=<internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b|$))/gi",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": false,
+                "promptOnly": true,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": 0,
+                "maxDepth": null
+            },
+            {
+                "id": "lpe-strip-bare-state-sections-from-prompt",
+                "scriptName": "LPE - Strip bare state sections from prompt",
+                "findRegex": "/<(state:[a-z_][a-z0-9_]{0,31})(?=[\\s>])[^<>\\r\\n]{0,128}(?<!\\/)>(?:(?!<\\/?state:[a-z_]|<\\/?internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b)[\\s\\S]){0,65536}(?:<\\/\\1[\\t ]{0,16}>|(?=<state:[a-z_]|<\\/?internal_states\\b|<!--[\\t ]{0,16}GFX_(?:START|END)\\b|$))/gi",
+                "replaceString": "",
+                "trimStrings": [],
+                "placement": [
+                    2
+                ],
+                "disabled": false,
+                "markdownOnly": false,
+                "promptOnly": true,
+                "runOnEdit": true,
+                "substituteRegex": 0,
+                "minDepth": 0,
+                "maxDepth": null
+            },
+            {
                 "id": "lpe-strip-tagged-thoughts",
                 "scriptName": "LPE - Strip tagged thoughts",
                 "findRegex": "/<(think|thinking|reasoning)>((?:(?!<\\/?(?:think|thinking|reasoning)>)[\\s\\S]){0,32768})<\\/\\1>/gi",
@@ -1915,23 +1983,6 @@
                 "maxDepth": null
             },
             {
-                "id": "1a801217-6854-5946-9638-e608cda0e2c3",
-                "scriptName": "Internal States Prompt Cleaner (depth @ 3)",
-                "findRegex": "/<internal_states>[^\\n]*\\n([\\s\\S]*?)<\\/internal_states>/gi",
-                "replaceString": "",
-                "trimStrings": [],
-                "placement": [
-                    2
-                ],
-                "disabled": false,
-                "markdownOnly": false,
-                "promptOnly": true,
-                "runOnEdit": false,
-                "substituteRegex": 0,
-                "minDepth": 3,
-                "maxDepth": null
-            },
-            {
                 "id": "4d710d6d-7c39-57a4-b628-d02716f17a28",
                 "scriptName": "05 - Voice: Tag Close",
                 "findRegex": "/<\\s*\\/\\s*(?:color(?::[a-z:]+)?|cornflower|marigold|jade|orchid|rust|citrine|lilac|lil|seafoam|peach|coral|matcha|electric|periwinkle|fuchsia|mint|blush)(?::[a-z0-9_:-]+)?>/gi",
@@ -2065,23 +2116,6 @@
                 "runOnEdit": true,
                 "substituteRegex": 0,
                 "minDepth": null,
-                "maxDepth": null
-            },
-            {
-                "id": "133c1f1b-1fab-5235-9b44-5934383b8a70",
-                "scriptName": "71 - Internal States Prompt Cleaner",
-                "findRegex": "/<internal_states>[\\s\\S]*?<\\/internal_states>/gi",
-                "replaceString": "",
-                "trimStrings": [],
-                "placement": [
-                    2
-                ],
-                "disabled": false,
-                "markdownOnly": false,
-                "promptOnly": true,
-                "runOnEdit": false,
-                "substituteRegex": 0,
-                "minDepth": 3,
                 "maxDepth": null
             },
             {

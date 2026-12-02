@@ -12,6 +12,7 @@
 
 import { serializeInternalStates } from './parser.js';
 import { stripChoicesFromMessage } from './choices.js';
+import { findStateControlBlocks, stripLeakedStateBlocks, stripTextRanges } from './stateLeak.js';
 import {
     hasEjsTags,
     shouldYieldEjs,
@@ -58,18 +59,15 @@ export function stripStateAndTailFromMessage(content) {
     let out = content;
     // Strip interactive choice blocks from history so raw <choice> tags never reach the model.
     out = stripChoicesFromMessage(out);
-    // Strip <internal_states>...</internal_states> (plus optional wrapping GFX_START/END)
-    out = out.replace(/<!--[\s\u2800]*GFX_START[\s\u2800]*-->\s*<internal_states\b[^>]*>[\s\S]*?<\/internal_states\s*>\s*<!--[\s\u2800]*GFX_END[\s\u2800]*-->/gi, '');
-    out = out.replace(/<internal_states\b[^>]*>[\s\S]*?<\/internal_states\s*>\s*(?:<!--[\s\u2800]*GFX_END[\s\u2800]*-->)?/gi, '');
-    out = out.replace(/<internal_states\b[^>]*>[\s\S]*$/i, '');
-
     // Strip <lpe_tail> / legacy <vexa_tail> (plus attached terminal GFX_END)
     out = out.replace(COMPLETE_TAIL, '').replace(INCOMPLETE_TAIL, '');
 
-    // Strip standalone trailing <state:vent>
-    out = out.replace(/<state:vent\b[^>]*>[\s\S]*?<\/state:vent\s*>\s*(?:<!--[\s\u2800]*GFX_END[\s\u2800]*-->)?/gi, '');
+    const ranges = findStateControlBlocks(out, name => /^(?:internal_states|state:[\w-]+|state_bar|action_info|(?:lpe|vexa)_receipt)$/.test(name));
+    if (ranges.length) {
+        out = stripTextRanges(out, ranges).replace(/<!--[\s\u2800]*GFX_(?:START|END)[\s\u2800]*-->/gi, '');
+    }
 
-    return out.replace(/\n{3,}/g, '\n\n').trimEnd();
+    return stripLeakedStateBlocks(out).replace(/\n{3,}/g, '\n\n').trimEnd();
 }
 
 function messageTextOf(msg) {

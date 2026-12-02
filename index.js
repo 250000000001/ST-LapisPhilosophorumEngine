@@ -136,7 +136,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     rendererSkipHljs: true,
     rendererMaxHtmlKb: 2048,
     rendererAllowExternalResources: false,
-    rendererAllowAutoSend: false,
+    rendererAllowAutoSend: true,
     rendererAutoYield: true,
     modelLibrary: Object.freeze({
         manifestUrl: DEFAULT_LIBRARY_MANIFEST_URL,
@@ -308,6 +308,7 @@ jQuery(() => {
         if (!ta) return false;
         ta.value = String(text || '');
         ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.dispatchEvent(new Event('change', { bubbles: true }));
         ta.focus?.();
         return true;
     }
@@ -1322,7 +1323,6 @@ jQuery(() => {
         syncSettingsUI(getSettings());
     }
 
-    wireUi();
     if (event_types.APP_READY) {
         eventSource.on(event_types.APP_READY, () => {
             installHljsGuard(getSettings);
@@ -1465,6 +1465,9 @@ jQuery(() => {
         },
         getUserName: () => getActiveUserName(),
         promoteEntity: promoteNamedEntity,
+        registerRailAction: appPopup.registerRailAction,
+        unregisterRailAction: appPopup.unregisterRailAction,
+        syncRailExtensions: appPopup.syncRailExtensions,
     };
 
     liveWidgetHost = createCutoverWidgetHost({
@@ -1482,11 +1485,13 @@ jQuery(() => {
     try {
         cutover = createCutoverController({ v2Api: window.__lpeV2Api, getSettings, getContext: getContextSafe,
             parseInitVars: tryParseInitVarsFromEntries, placeWidget: liveWidgetHost.placeWidget,
-            parseSnapshot: raw => parseInternalStates('<internal_states>' + raw + '</internal_states>'),
+            parseSnapshot: raw => parseInternalStates(raw, { partial: true })
+                || parseInternalStates('<internal_states>' + raw + '</internal_states>', { partial: true }),
         });
     } catch {
         console.warn('[LPE v2] Cutover initialization failed. Using the v1 runtime.');
     }
     window.__lpeDispose = disposeAll;
     window.__vexaStateEngineDispose = disposeAll;
+    wireUi();
 });

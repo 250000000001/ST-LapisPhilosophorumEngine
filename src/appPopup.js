@@ -376,6 +376,7 @@ export function createLpeAppPopup({
     let apiKeyVisible = false;
     let fabDragBound = false;
     let railDrawerRestoredOnce = false;
+    const railExtensions = new Map();
     let presetSyncBusy = false;
     let presetSyncStatus = { tone: 'idle', text: 'Preset sync ready.' };
     let fallbackLibMgr = null;
@@ -864,6 +865,7 @@ export function createLpeAppPopup({
                 <i class="fa-solid fa-grip-lines" aria-hidden="true"></i>
             </button>
             <nav class="lpe-rail-nav" aria-label="LPE Quick Rail Navigation">${itemsHtml}</nav>
+            <div id="lpe_rail_ext_divider" class="lpe-rail-ext-divider" hidden></div><div id="lpe_rail_ext_slot" class="lpe-rail-ext-slot" role="group" aria-label="Companion Extensions"></div>
             <div class="lpe-rail-spacer"></div>
             <div class="lpe-rail-footer">
                 <span id="lpe_rail_status_dot" class="lpe-rail-status-dot" title="Engine idle"></span>
@@ -875,6 +877,59 @@ export function createLpeAppPopup({
                 <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
             </button>
         `;
+    }
+
+    function syncRailExtensions() {
+        const $slot = $('#lpe_rail_ext_slot');
+        if (!$slot.length) return;
+        const $bar = $('#lpe_drawer_ext_bar');
+        const focused = document.activeElement;
+        const focusedParent = focused?.parentElement;
+        const focusedId = focused?.getAttribute?.('data-rail-ext-id');
+        const actions = [...railExtensions.values()].sort((a, b) => a.order - b.order);
+        const html = actions.map(({ id, title, icon, glyph, isActive }) => {
+            let active = false;
+            try {
+                active = Boolean(isActive?.());
+            } catch (error) {
+                console.warn('[LPE] Could not read rail action state:', id, error);
+            }
+            const pressed = isActive ? ` aria-pressed="${active}"` : '';
+            const iconHtml = glyph
+                ? `<span class="lpe-rail-glyph" aria-hidden="true">${esc(glyph)}</span>`
+                : `<i class="fa-solid ${esc(icon)}" aria-hidden="true"></i>`;
+            return `<button type="button" class="lpe-rail-item lpe-rail-ext-item${active ? ' active' : ''}" data-rail-ext-id="${esc(id)}" title="${esc(title)}" aria-label="${esc(title)}"${pressed}>
+                ${iconHtml}<span class="lpe-rail-tip" aria-hidden="true">${esc(title)}</span>
+            </button>`;
+        }).join('');
+        const empty = actions.length === 0;
+        $slot.html(html);
+        $('#lpe_rail_ext_divider').prop('hidden', empty);
+        $bar.html(html).prop('hidden', empty);
+        $('body').css('--lpe-rail-ext-height', empty ? '' : `${actions.length * 40 + 5}px`);
+        if (focusedId && (focusedParent === $slot[0] || focusedParent === $bar[0])) {
+            [...focusedParent.children].find(button => button.getAttribute('data-rail-ext-id') === focusedId)
+                ?.focus({ preventScroll: true });
+        }
+    }
+
+    function registerRailAction({ id, title = id, icon = 'fa-puzzle-piece', glyph, order = 50, onClick, isActive } = {}) {
+        if (typeof id !== 'string' || !id.trim() || typeof onClick !== 'function') return false;
+        railExtensions.set(id, { id, title, icon, glyph, order: Number.isFinite(order) ? order : 50,
+            onClick, isActive: typeof isActive === 'function' ? isActive : undefined });
+        syncRailExtensions();
+        return true;
+    }
+
+    function unregisterRailAction(id) {
+        const removed = railExtensions.delete(id);
+        syncRailExtensions();
+        return removed;
+    }
+
+    function onRailActionClick(event) {
+        const action = railExtensions.get(event.currentTarget.getAttribute('data-rail-ext-id'));
+        return action?.onClick(event);
     }
 
     function buildDrawerHeaderMeta() {
@@ -1032,6 +1087,7 @@ export function createLpeAppPopup({
                         </div>
                     </header>
                     <div id="lpe_drawer_mobile_tabs" class="lpe-drawer-mobile-tabs" aria-label="Mobile Rail Tabs"></div>
+                    <div id="lpe_drawer_ext_bar" role="group" aria-label="Companion Extensions" hidden></div>
                     <div id="lpe_drawer_subpills" class="lpe-drawer-subpills" style="display:none;"></div>
                     <div id="lpe_drawer_stage" class="lpe-drawer-stage"></div>
                 </section>
@@ -1103,15 +1159,17 @@ export function createLpeAppPopup({
         $rail.on('click.lpeRail', '#lpe_rail_collapse_btn', () => {
             setRailCollapsed(true);
         });
-        $rail.on('click.lpeRail', '.lpe-rail-item', function () {
+        $rail.on('click.lpeRail', '[data-rail-tab]', function () {
             const tabId = String($(this).data('rail-tab') || 'overview');
             toggleDrawer(tabId);
         });
+        $rail.on('click.lpeRail', '[data-rail-ext-id]', onRailActionClick);
         $rail.on('click.lpeRail', '#lpe_rail_modal_btn', () => {
             open({ tab: resolveRailSubAppTab(railState.activeRailTab) });
         });
 
         $drawer.off('.lpeDrawer');
+        $drawer.on('click.lpeDrawer', '[data-rail-ext-id]', onRailActionClick);
         $drawer.on('change.lpeDrawer', '#lpe_drawer_font_sel', function (e) {
             const rawVal = e?.target?.value ?? ($(this).length && typeof $(this).val === 'function' ? $(this).val() : $('#lpe_drawer_font_sel').val());
             getSettings().readingFont = resolveLpeFont(rawVal).id;
@@ -1187,6 +1245,8 @@ export function createLpeAppPopup({
                 openDrawer(railState.activeRailTab, { persist: false });
             }
         }
+        syncRailExtensions();
+        window.dispatchEvent?.(new CustomEvent('lpe:rail-ready'));
     }
 
     function updateDockActive() {
@@ -1257,7 +1317,7 @@ export function createLpeAppPopup({
             $rail.prop('hidden', !railVisible);
             $rail.toggleClass('is-off', !s.enabled);
             $rail.toggleClass('is-busy', Boolean(ws.busy));
-            $rail.find('.lpe-rail-item').each(function () {
+            $rail.find('[data-rail-tab]').each(function () {
                 const tid = String($(this).data('rail-tab') || '');
                 $(this).toggleClass('active', tid === railState.activeRailTab && drawerOpen);
             });
@@ -5127,6 +5187,9 @@ export function createLpeAppPopup({
         isDrawerOpen,
         refresh,
         syncChrome,
+        registerRailAction,
+        unregisterRailAction,
+        syncRailExtensions,
         updatePreset: runPresetSync,
         getPresetSyncStatus: () => ({ ...presetSyncStatus, busy: presetSyncBusy }),
     };
