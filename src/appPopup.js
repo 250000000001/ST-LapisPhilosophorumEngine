@@ -4822,6 +4822,9 @@ export function createLpeAppPopup({
                     : item.installed ? 'Installed' : 'Not Installed');
                 const tone = error && !busy ? 'is-error' : item.reloadRequired || busy ? 'is-pending' : item.enabled ? 'ok' : '';
                 const statusBadge = `<span class="lpe-pill lpe-ext-status-badge ${tone}">${esc(status)}</span>`;
+                const errorHtml = error && !busy
+                    ? `<div class="lpe-ext-card-error" role="alert"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>${esc(error)}</span></div>`
+                    : '';
                 const sizeText = Number.isFinite(item.sizeBytes) ? formatBytesMb(item.sizeBytes) : 'Lightweight';
                 const tagsHtml = [...new Set([item.category, ...(item.tags || [])].filter(Boolean))]
                     .map((t) => `<span class="lpe-pill">${esc(t)}</span>`)
@@ -4858,6 +4861,7 @@ export function createLpeAppPopup({
                         <div class="lpe-mlib-metrics lpe-tabular">
                             <span><i class="fa-solid fa-hard-drive"></i> ${esc(sizeText)}</span>
                             <span><i class="fa-solid fa-layer-group"></i> ${esc(item.category || 'general')}</span>
+                            <span class="lpe-pill lpe-mono">branch:${esc(item.branch || 'main')}</span>
                             <span class="lpe-pill">${esc(item.license || 'Unknown license')}</span>
                         </div>
                         <div class="lpe-mlib-tags">${tagsHtml}</div>
@@ -4866,6 +4870,7 @@ export function createLpeAppPopup({
                             <span>Author: <b>${esc(item.author || 'Unknown')}</b>${item.compatibility ? ` · LPE ${esc(item.compatibility)}` : ''}</span>
                             ${repoHtml}
                         </div>
+                        ${errorHtml}
                         <div class="lpe-mlib-actions">${actionHtml}</div>
                     </article>
                 `;

@@ -12,10 +12,12 @@ import {
     DEFAULT_EXTENSION_REPO_URL,
     createExtensionLibraryManager,
     ensureExtensionLibrarySettings,
+    extensionEndpointError,
     formatExtensionAttributionMarkdown,
     getBundledExtensionManifest,
     isSafeExtensionUrl,
     listExtensionEntries,
+    normalizeExtensionBranch,
     normalizeExtensionCategory,
     parseExtensionManifest,
     resolveExtensionManifestUrl,
@@ -44,6 +46,7 @@ const SAMPLE_CATALOG = {
             author: 'Example Author',
             requiredHooks: ['promoteEntity'],
             compatibility: '>=1.0.0',
+            branch: 'release',
         },
         {
             id: 'dice-oracle',
@@ -114,6 +117,11 @@ test('extension catalog parsing keeps attribution metadata, normalizes schema, a
     assert.equal(parsed.extensions[0].repoUrl, 'https://github.com/example/ST-LPE-Temporary-NPCs');
     assert.deepEqual(parsed.extensions[0].requiredHooks, ['promoteEntity']);
     assert.equal(parsed.extensions[0].compatibility, '>=1.0.0');
+    // Main-only catalog: declared ("release") and omitted branches normalize to main.
+    assert.equal(normalizeExtensionBranch('release'), 'main');
+    assert.equal(normalizeExtensionBranch(''), 'main');
+    assert.equal(parsed.extensions[0].branch, 'main');
+    assert.equal(parsed.extensions[1].branch, 'main');
     assert.equal(parsed.extensions[1].license, 'CC0 1.0');
     assert.deepEqual(parsed.extensions[1].tags, ['dice', 'rng']);
     assert.ok(parsed.warnings.length >= 5);
@@ -207,6 +215,19 @@ test('repo manifest JSON validates and matches the bundled fallback catalog', as
     assert.deepEqual(JSON.parse(raw), BUNDLED_EXTENSION_CATALOG);
     assert.deepEqual(bundled.extensions, parsed.extensions);
     assert.equal(BUNDLED_EXTENSION_CATALOG.extensions.length, 7);
+
+    // Every catalog entry is explicitly pinned to main, including LPE Image Transcribe.
+    const rawCatalog = JSON.parse(raw);
+    assert.equal(rawCatalog.extensions.length, 7);
+    for (const entry of [...rawCatalog.extensions, ...BUNDLED_EXTENSION_CATALOG.extensions]) {
+        assert.equal(entry.branch, 'main', `catalog entry "${entry.id}" must explicitly declare branch "main"`);
+    }
+    for (const entry of [...parsed.extensions, ...bundled.extensions]) {
+        assert.equal(entry.branch, 'main', `parsed entry "${entry.id}" must be pinned to main`);
+    }
+    const transcribe = rawCatalog.extensions.find((x) => x.id === 'st-lpe-image-transcribe');
+    assert.ok(transcribe, 'LPE Image Transcribe must be present in the catalog');
+    assert.equal(transcribe.branch, 'main');
 });
 
 test('extension entries merge catalog and installed state with offline fallback', () => {
@@ -369,6 +390,9 @@ test('installer checks catalog membership and discovery, sends CSRF headers, and
         getRequestHeaders: () => ({ 'X-CSRF-Token': 'test-token' }),
         fetchImpl: async (url, opts) => {
             requests.push([url, opts]);
+            if (url === '/api/extensions/version') {
+                return { ok: true, status: 200, json: async () => ({ currentBranchName: 'main', currentCommitHash: 'abc123', isUpToDate: false, remoteUrl: entry.repoUrl }) };
+            }
             return { ok: status === 200, status };
         },
     });
@@ -393,24 +417,210 @@ test('installer checks catalog membership and discovery, sends CSRF headers, and
 
     status = 200;
     assert.deepEqual(await mgr.installCatalogExtension(entry), { ok: true, reloadRequired: true });
-    const [url, opts] = requests.at(-1);
-    assert.equal(url, '/api/extensions/install');
-    assert.equal(opts.method, 'POST');
-    assert.equal(opts.headers.get('X-CSRF-Token'), 'test-token');
-    assert.equal(opts.headers.get('Content-Type'), 'application/json');
-    assert.deepEqual(JSON.parse(opts.body), { url: entry.repoUrl, global: true });
+    const [installUrl, installOpts] = requests.at(-1);
+    assert.equal(installUrl, '/api/extensions/install');
+    assert.equal(installOpts.method, 'POST');
+    assert.equal(installOpts.headers.get('X-CSRF-Token'), 'test-token');
+    assert.equal(installOpts.headers.get('Content-Type'), 'application/json');
+    assert.deepEqual(JSON.parse(installOpts.body), { url: entry.repoUrl, global: true, branch: 'main' });
     assert.equal(mgr.getCatalog().allItems[0].reloadRequired, true);
     assert.equal(mgr.getCatalog().counts.enabledCount, 0);
 
     names = [{ name, type: 'local' }];
-    await mgr.updateCatalogExtension(entry);
+    assert.deepEqual(await mgr.updateCatalogExtension(entry), { ok: true, reloadRequired: true });
     await mgr.removeCatalogExtension(entry);
-    for (const [action, [endpoint, request]] of ['update', 'delete'].map((action, i) => [action, requests.at(i - 2)])) {
-        assert.equal(endpoint, `/api/extensions/${action}`);
-        assert.deepEqual(JSON.parse(request.body), { extensionName: 'ST-LPE-Temporary-NPCs', global: false });
-    }
+    const bodies = (endpoint) => requests.filter(([url]) => url === `/api/extensions/${endpoint}`)
+        .map(([, opts]) => JSON.parse(opts.body));
+    // Main-only update: branch is verified via /version (already on main), and the
+    // update body carries no branch — SillyTavern ignores branch and pulls current.
+    assert.deepEqual(bodies('version'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: false }]);
+    assert.deepEqual(bodies('update'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: false }]);
+    assert.deepEqual(bodies('delete'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: false }]);
+    assert.equal(requests.filter(([url]) => url === '/api/extensions/switch').length, 0);
     assert.equal(mgr.getCatalog().counts.installedCount, 0);
     assert.equal(mgr.getCatalog().reloadRequired, true);
+});
+
+test('server error bodies are parsed into actionable JSON or text details', async () => {
+    const jsonError = {
+        ok: false, status: 409,
+        text: async () => JSON.stringify({ error: 'Directory already exists at /data/default-user/extensions/ST-LPE-Temporary-NPCs' }),
+    };
+    const jsonErr = await extensionEndpointError('install', jsonError);
+    assert.match(jsonErr.message, /Extension install failed \(HTTP 409\)/);
+    assert.match(jsonErr.message, /Directory already exists at \/data\/default-user\/extensions\/ST-LPE-Temporary-NPCs/);
+    assert.match(jsonErr.message, /already exists/i);
+
+    const jsonMessage = {
+        ok: false, status: 500,
+        text: async () => JSON.stringify({ message: 'Remote branch main not found in upstream origin' }),
+    };
+    assert.match((await extensionEndpointError('install', jsonMessage)).message, /Remote branch main not found in upstream origin/);
+
+    const textError = {
+        ok: false, status: 400,
+        text: async () => 'Bad Request: Only HTTP and HTTPS protocols are supported for the Extension url.',
+    };
+    assert.match((await extensionEndpointError('install', textError)).message, /Only HTTP and HTTPS protocols are supported/);
+
+    const htmlError = { ok: false, status: 502, text: async () => '<html><body>502 Bad Gateway</body></html>' };
+    const htmlErr = await extensionEndpointError('install', htmlError);
+    assert.doesNotMatch(htmlErr.message, /<html/);
+    assert.match(htmlErr.message, /HTTP 502/);
+    assert.match(htmlErr.message, /server logs/);
+
+    const noBody = { ok: false, status: 403 };
+    const noBodyErr = await extensionEndpointError('delete', noBody);
+    assert.match(noBodyErr.message, /Extension delete failed \(HTTP 403\)/);
+    assert.match(noBodyErr.message, /SillyTavern administrator/);
+});
+
+test('update fails closed on a non-git extension folder and advises Remove then Install once', async () => {
+    const manifest = parseExtensionManifest(SAMPLE_CATALOG);
+    const entry = manifest.extensions[0];
+    const name = 'third-party/ST-LPE-Temporary-NPCs';
+    const requests = [];
+    const mgr = createExtensionLibraryManager({
+        getSettings: () => ({ extensionLibrary: { cachedManifest: manifest } }),
+        installedNames: () => [{ name, type: 'local' }],
+        getRequestHeaders: () => ({}),
+        fetchImpl: async (url, opts) => {
+            requests.push([url, opts]);
+            if (url === '/api/extensions/version') {
+                return { ok: true, status: 200, json: async () => ({ currentBranchName: '', currentCommitHash: '', isUpToDate: true, remoteUrl: '' }) };
+            }
+            return { ok: true, status: 200 };
+        },
+    });
+
+    await assert.rejects(mgr.updateCatalogExtension(entry), (err) => {
+        assert.match(err.message, /not a Git repository/i);
+        assert.match(err.message, /Remove the extension, then Install it once/i);
+        assert.match(err.message, /main/i);
+        return true;
+    });
+    assert.ok(requests.some(([url]) => url === '/api/extensions/version'));
+    assert.ok(!requests.some(([url]) => url === '/api/extensions/update'), 'fail closed: no update call for a non-git folder');
+    assert.ok(!requests.some(([url]) => url === '/api/extensions/switch'));
+    assert.equal(mgr.getCatalog().reloadRequired, false);
+});
+
+test('update first lands a non-main checkout on local main before pulling', async () => {
+    const manifest = parseExtensionManifest(SAMPLE_CATALOG);
+    const entry = manifest.extensions[0];
+    const name = 'third-party/ST-LPE-Temporary-NPCs';
+    const requests = [];
+    const mgr = createExtensionLibraryManager({
+        getSettings: () => ({ extensionLibrary: { cachedManifest: manifest } }),
+        installedNames: () => [{ name, type: 'global' }],
+        getRequestHeaders: () => ({}),
+        fetchImpl: async (url, opts) => {
+            requests.push([url, opts]);
+            if (url === '/api/extensions/version') {
+                return { ok: true, status: 200, json: async () => ({ currentBranchName: 'master', currentCommitHash: 'deadbeef', isUpToDate: false, remoteUrl: entry.repoUrl }) };
+            }
+            if (url === '/api/extensions/switch') {
+                return { ok: true, status: 204 };
+            }
+            if (url === '/api/extensions/update') {
+                return { ok: true, status: 200, json: async () => ({ shortCommitHash: 'cafe42', isUpToDate: false, remoteUrl: entry.repoUrl }) };
+            }
+            return { ok: false, status: 404 };
+        },
+    });
+
+    assert.deepEqual(await mgr.updateCatalogExtension(entry), { ok: true, reloadRequired: true });
+    const bodies = (endpoint) => requests.filter(([url]) => url === `/api/extensions/${endpoint}`)
+        .map(([, opts]) => JSON.parse(opts.body));
+    assert.deepEqual(bodies('version'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: true }]);
+    assert.deepEqual(bodies('switch'), [{ extensionName: 'ST-LPE-Temporary-NPCs', branch: 'main', global: true }]);
+    assert.deepEqual(bodies('update'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: true }]);
+    assert.ok(!requests.some(([url]) => url === '/api/extensions/branches'), 'local main existed, no branch listing needed');
+});
+
+test('update creates local main from origin/main when the local main branch is missing', async () => {
+    const manifest = parseExtensionManifest(SAMPLE_CATALOG);
+    const entry = manifest.extensions[0];
+    const name = 'third-party/ST-LPE-Temporary-NPCs';
+    const requests = [];
+    let switchCalls = 0;
+    const mgr = createExtensionLibraryManager({
+        getSettings: () => ({ extensionLibrary: { cachedManifest: manifest } }),
+        installedNames: () => [{ name, type: 'local' }],
+        getRequestHeaders: () => ({}),
+        fetchImpl: async (url, opts) => {
+            requests.push([url, opts]);
+            if (url === '/api/extensions/version') {
+                return { ok: true, status: 200, json: async () => ({ currentBranchName: 'master', currentCommitHash: 'deadbeef', isUpToDate: false, remoteUrl: entry.repoUrl }) };
+            }
+            if (url === '/api/extensions/switch') {
+                switchCalls++;
+                if (switchCalls === 1) {
+                    return { ok: false, status: 404, text: async () => 'Branch main does not exist locally' };
+                }
+                return { ok: true, status: 204 };
+            }
+            if (url === '/api/extensions/branches') {
+                return { ok: true, status: 200, json: async () => [
+                    { current: true, commit: 'deadbeef', name: 'master', label: 'master' },
+                    { current: false, commit: 'cafe42', name: 'origin/master', label: 'origin/master' },
+                    { current: false, commit: 'feed42', name: 'origin/main', label: 'origin/main' },
+                ] };
+            }
+            if (url === '/api/extensions/update') {
+                return { ok: true, status: 200, json: async () => ({ shortCommitHash: 'feed42', isUpToDate: true, remoteUrl: entry.repoUrl }) };
+            }
+            return { ok: false, status: 404 };
+        },
+    });
+
+    // Switched onto main and already up to date there: still a reload-required change.
+    assert.deepEqual(await mgr.updateCatalogExtension(entry), { ok: true, alreadyUpToDate: true, reloadRequired: true });
+    const bodies = (endpoint) => requests.filter(([url]) => url === `/api/extensions/${endpoint}`)
+        .map(([, opts]) => JSON.parse(opts.body));
+    assert.deepEqual(bodies('switch'), [
+        { extensionName: 'ST-LPE-Temporary-NPCs', branch: 'main', global: false },
+        { extensionName: 'ST-LPE-Temporary-NPCs', branch: 'origin/main', global: false },
+    ]);
+    assert.deepEqual(bodies('branches'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: false }]);
+    assert.deepEqual(bodies('update'), [{ extensionName: 'ST-LPE-Temporary-NPCs', global: false }]);
+    assert.equal(mgr.getCatalog().reloadRequired, true);
+});
+
+test('update fails closed when no main branch exists locally or on the remote', async () => {
+    const manifest = parseExtensionManifest(SAMPLE_CATALOG);
+    const entry = manifest.extensions[0];
+    const name = 'third-party/ST-LPE-Temporary-NPCs';
+    const requests = [];
+    const mgr = createExtensionLibraryManager({
+        getSettings: () => ({ extensionLibrary: { cachedManifest: manifest } }),
+        installedNames: () => [{ name, type: 'local' }],
+        getRequestHeaders: () => ({}),
+        fetchImpl: async (url, opts) => {
+            requests.push([url, opts]);
+            if (url === '/api/extensions/version') {
+                return { ok: true, status: 200, json: async () => ({ currentBranchName: 'master', currentCommitHash: 'deadbeef', isUpToDate: false, remoteUrl: entry.repoUrl }) };
+            }
+            if (url === '/api/extensions/switch') {
+                return { ok: false, status: 404, text: async () => 'Branch main does not exist locally' };
+            }
+            if (url === '/api/extensions/branches') {
+                return { ok: true, status: 200, json: async () => [
+                    { current: true, commit: 'deadbeef', name: 'master', label: 'master' },
+                    { current: false, commit: 'cafe42', name: 'origin/master', label: 'origin/master' },
+                ] };
+            }
+            return { ok: false, status: 404 };
+        },
+    });
+
+    await assert.rejects(mgr.updateCatalogExtension(entry), (err) => {
+        assert.match(err.message, /Could not ensure the main branch/i);
+        assert.match(err.message, /Remove the extension, then Install it once/i);
+        return true;
+    });
+    assert.ok(!requests.some(([url]) => url === '/api/extensions/update'), 'fail closed: never pull from a non-main branch');
+    assert.equal(mgr.getCatalog().reloadRequired, false);
 });
 
 test('unified Control Center tab renders 3D models and extensions, switches modes, and manages extension lifecycle', async (t) => {
@@ -516,7 +726,7 @@ test('unified Control Center tab renders 3D models and extensions, switches mode
                 return { ok: true, json: async () => names };
             }
             if (url === '/api/extensions/install') {
-                if (failInstall) return { ok: false, status: 403 };
+                if (failInstall) return { ok: false, status: 403, text: async () => 'Forbidden: No permission to install global extensions.' };
                 names = [{ name: 'third-party/ST-LPE-Temporary-NPCs', type: 'global' }];
                 return { ok: true };
             }
@@ -574,10 +784,16 @@ test('unified Control Center tab renders 3D models and extensions, switches mode
     await installing;
     assert.match(stage.html(), /HTTP 403/);
     assert.match(stage.html(), />Error</);
+    // The parsed SillyTavern error text is surfaced actionably on the card itself.
+    assert.match(stage.html(), /lpe-ext-card-error/);
+    assert.match(stage.html(), /Forbidden: No permission to install global extensions\./);
+    assert.match(stage.html(), /branch:main/);
     failInstall = false;
     await stage.fire('.lpe-ext-install-btn', actionEvent);
     assert.match(stage.html(), /Installed \(Reload Required\)/);
     assert.match(stage.html(), /Reload Now/);
+    assert.doesNotMatch(stage.html(), /lpe-ext-card-error/);
+    assert.doesNotMatch(stage.html(), /Forbidden: No permission/);
     await stage.fire('.lpe-ext-remove-btn', actionEvent);
     assert.match(stage.html(), /Not Installed/);
     assert.match(stage.html(), /Reload Now/);

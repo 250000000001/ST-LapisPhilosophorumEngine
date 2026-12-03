@@ -5062,6 +5062,26 @@ body.lpe-rail-docked-left .lpe-rail-tip {
     font-variant-numeric: tabular-nums;
 }
 
+.lpe-ext-card-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, #ff9b9b 40%, transparent);
+    background: color-mix(in srgb, #ff9b9b 10%, var(--lpe-bg, #1D1D20));
+    color: #ffb4b4;
+    font-size: 0.74rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.lpe-ext-card-error i {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: #ff9b9b;
+}
+
 @media (max-width: 640px) {
     .lpe-ext-grid {
         grid-template-columns: 1fr;

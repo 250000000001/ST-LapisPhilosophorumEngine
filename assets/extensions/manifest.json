@@ -12,6 +12,7 @@
             "category": "characters",
             "tags": ["npc", "filler", "temporary", "cast", "promotion"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Temporary-NPCs",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-Temporary-NPCs",
             "author": "250000000001",
             "license": "See repository"
@@ -25,6 +26,7 @@
             "category": "memory",
             "tags": ["memory", "lorebook", "fading"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Dynamic-Memory",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-Dynamic-Memory",
             "author": "250000000001",
             "license": "See repository"
@@ -38,6 +40,7 @@
             "category": "authoring",
             "tags": ["creator", "card-making", "character-cards", "ai-review", "authoring"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Creator-Studio",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-Creator-Studio",
             "author": "250000000001",
             "license": "CC BY-NC 4.0"
@@ -51,6 +54,7 @@
             "category": "interface",
             "tags": ["panel", "hud", "trackers", "interactive", "portraits", "ui"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Custom-Panel",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-Custom-Panel",
             "author": "250000000001",
             "license": "See repository"
@@ -64,6 +68,7 @@
             "category": "systems",
             "tags": ["rpg", "inventory", "progression", "conditions", "panel"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-RPG",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-RPG",
             "author": "250000000001",
             "license": "See repository"
@@ -77,6 +82,7 @@
             "category": "audio",
             "tags": ["music", "youtube", "audio", "playlists"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Music-Player",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-Music-Player",
             "author": "250000000001",
             "license": "See repository"
@@ -90,6 +96,7 @@
             "category": "authoring",
             "tags": ["transcription", "image", "webp", "bilingual"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Image-Transcribe",
+            "branch": "main",
             "homepage": "https://github.com/250000000001/ST-LPE-Image-Transcribe",
             "author": "250000000001",
             "license": "See repository"

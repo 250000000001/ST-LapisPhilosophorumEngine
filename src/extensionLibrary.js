@@ -37,6 +37,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'characters',
             tags: ['npc', 'filler', 'temporary', 'cast', 'promotion'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-Temporary-NPCs',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-Temporary-NPCs',
             author: '250000000001',
             license: 'See repository',
@@ -50,6 +51,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'memory',
             tags: ['memory', 'lorebook', 'fading'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-Dynamic-Memory',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-Dynamic-Memory',
             author: '250000000001',
             license: 'See repository',
@@ -63,6 +65,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'authoring',
             tags: ['creator', 'card-making', 'character-cards', 'ai-review', 'authoring'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-Creator-Studio',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-Creator-Studio',
             author: '250000000001',
             license: 'CC BY-NC 4.0',
@@ -76,6 +79,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'interface',
             tags: ['panel', 'hud', 'trackers', 'interactive', 'portraits', 'ui'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-Custom-Panel',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-Custom-Panel',
             author: '250000000001',
             license: 'See repository',
@@ -89,6 +93,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'systems',
             tags: ['rpg', 'inventory', 'progression', 'conditions', 'panel'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-RPG',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-RPG',
             author: '250000000001',
             license: 'See repository',
@@ -102,6 +107,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'audio',
             tags: ['music', 'youtube', 'audio', 'playlists'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-Music-Player',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-Music-Player',
             author: '250000000001',
             license: 'See repository',
@@ -115,6 +121,7 @@ export const BUNDLED_EXTENSION_CATALOG = {
             category: 'authoring',
             tags: ['transcription', 'image', 'webp', 'bilingual'],
             repoUrl: 'https://github.com/250000000001/ST-LPE-Image-Transcribe',
+            branch: DEFAULT_EXTENSION_BRANCH,
             homepage: 'https://github.com/250000000001/ST-LPE-Image-Transcribe',
             author: '250000000001',
             license: 'See repository',
@@ -217,6 +224,14 @@ export function normalizeExtensionCategory(raw) {
 export function normalizeExtensionVersion(raw) {
     const clean = String(raw ?? '').trim();
     return clean || '0.0.0';
+}
+
+/**
+ * Main-only catalog policy: whatever branch a manifest entry declares (or omits),
+ * installs and updates are always normalized and pinned to `main`.
+ */
+export function normalizeExtensionBranch(_rawBranch) {
+    return DEFAULT_EXTENSION_BRANCH;
 }
 
 export function normalizeExtensionTags(rawTags) {
@@ -366,6 +381,7 @@ export function parseExtensionManifest(rawJson, {
             id,
             name,
             version: normalizeExtensionVersion(entry.version),
+            branch: normalizeExtensionBranch(entry.branch ?? entry.gitBranch ?? entry.defaultBranch),
             summary,
             description,
             category,
@@ -411,6 +427,7 @@ export function sanitizeInstalledExtensionRecord(entry, { enabled = true } = {})
         id: entry.id,
         name: entry.name,
         version: normalizeExtensionVersion(entry.version),
+        branch: normalizeExtensionBranch(entry.branch),
         summary: String(entry.summary || '').trim(),
         description: String(entry.description || entry.summary || '').trim(),
         category: normalizeExtensionCategory(entry.category),
@@ -470,6 +487,7 @@ export function ensureExtensionLibrarySettings(settings) {
 function sanitizeExtensionLinkFields(item) {
     return {
         ...item,
+        branch: normalizeExtensionBranch(item.branch),
         repoUrl: catalogGitRepo(item.repoUrl)?.url || '',
         manifestUrl: sanitizeExtensionUrl(item.manifestUrl, { allowRelative: true }),
         entryUrl: sanitizeExtensionUrl(item.entryUrl, { allowRelative: true }),
@@ -595,6 +613,63 @@ export function formatExtensionAttributionMarkdown(items = []) {
         const state = item.enabled ? 'Enabled' : 'Disabled';
         return `- **${item.name}**${ver}${author} [${lic}] (${state})${repo}`;
     }).join('\n');
+}
+
+/** Status-code hints appended after any parsed server error detail. */
+const EXTENSION_ENDPOINT_HINTS = {
+    400: 'The request was rejected by SillyTavern.',
+    403: 'Permission denied. Global extensions require a SillyTavern administrator.',
+    404: 'The endpoint or extension folder is unavailable.',
+    409: 'The extension folder already exists.',
+};
+
+/** Actionable guidance when an installed folder can never be git-updated (not a git repo / no main). */
+const NON_GIT_REPO_GUIDANCE = 'Remove the extension, then Install it once to re-clone it from the main branch.';
+
+function truncateErrorDetail(raw, max = 240) {
+    const clean = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+/**
+ * Parse a failed SillyTavern endpoint response into an actionable detail string.
+ * Handles JSON bodies (`error`, `message`, or nested `error.message`) and plain
+ * text bodies; HTML error pages and unreadable bodies yield '' so callers fall
+ * back to their status-code hint.
+ */
+export async function readExtensionEndpointErrorDetail(response) {
+    try {
+        if (typeof response?.text !== 'function') return '';
+        const raw = String((await response.text()) ?? '');
+        const text = raw.trim();
+        if (!text) return '';
+        try {
+            const data = JSON.parse(text);
+            if (data && typeof data === 'object') {
+                const msg = data.error ?? data.message ?? data.errorMessage;
+                if (typeof msg === 'string') return truncateErrorDetail(msg);
+                if (msg && typeof msg === 'object' && typeof msg.message === 'string') return truncateErrorDetail(msg.message);
+                return '';
+            }
+            return '';
+        } catch {
+            // Not JSON — treat as plain text below.
+        }
+        if (/^\s*<(?:!doctype|html)\b/i.test(text)) return '';
+        return truncateErrorDetail(text);
+    } catch {
+        return '';
+    }
+}
+
+/** Build an Error carrying the parsed JSON/text server detail plus a status-code hint. */
+export async function extensionEndpointError(action, response, fallbackHint = 'Check the SillyTavern server logs for details.') {
+    const status = response?.status || 'error';
+    const detail = await readExtensionEndpointErrorDetail(response);
+    const hint = EXTENSION_ENDPOINT_HINTS[response?.status] || fallbackHint;
+    const suffix = detail && hint ? `${detail} ${hint}` : (detail || hint);
+    return new Error(`Extension ${action} failed (HTTP ${status}).${suffix ? ` ${suffix}` : ''}`);
 }
 
 /** Runtime manager wired to extensionSettings with graceful offline fallback. */
@@ -751,6 +826,94 @@ export function createExtensionLibraryManager({
         return result;
     }
 
+    async function postExtensionAction(requestFetch, requestHeaders, action, body) {
+        const headers = new Headers(requestHeaders());
+        headers.set('Content-Type', 'application/json');
+        return requestFetch(`/api/extensions/${action}`, {
+            method: 'POST', headers, redirect: 'error', body: JSON.stringify(body),
+        });
+    }
+
+    /**
+     * Fail-closed guard for main-only updates. SillyTavern's update endpoint ignores
+     * any branch and pulls the *current* checkout, so:
+     *  1. Ask /api/extensions/version for the checked-out branch.
+     *  2. No branch at all (non-git folder) -> advise Remove then Install once.
+     *  3. Already on `main` -> proceed.
+     *  4. Otherwise switch to local `main`; when local `main` is missing, consult
+     *     /api/extensions/branches and switch `origin/main` so SillyTavern creates
+     *     a local `main`. Every failure throws, so updates never run off-main.
+     */
+    async function ensureMainBranch({ requestFetch, requestHeaders, repo, type }) {
+        const scope = { extensionName: repo.folder, global: type === 'global' };
+        let versionRes;
+        try {
+            versionRes = await postExtensionAction(requestFetch, requestHeaders, 'version', scope);
+        } catch {
+            throw new Error('Could not reach SillyTavern to verify the extension branch.');
+        }
+        if (!versionRes?.ok) {
+            throw await extensionEndpointError('branch check', versionRes);
+        }
+        let version = null;
+        if (typeof versionRes.json === 'function') version = await versionRes.json().catch(() => null);
+        const currentBranch = String(version?.currentBranchName ?? '').trim();
+        if (!currentBranch) {
+            throw new Error(
+                `Could not update "${repo.folder}" from main: the installed folder is not a Git repository (or no branch is checked out). ${NON_GIT_REPO_GUIDANCE}`,
+            );
+        }
+        if (currentBranch === DEFAULT_EXTENSION_BRANCH) return { branch: currentBranch, switched: false };
+
+        let switchRes;
+        try {
+            switchRes = await postExtensionAction(requestFetch, requestHeaders, 'switch', {
+                ...scope, branch: DEFAULT_EXTENSION_BRANCH,
+            });
+        } catch {
+            throw new Error(`Could not reach SillyTavern while ensuring the ${DEFAULT_EXTENSION_BRANCH} branch.`);
+        }
+        if (switchRes?.ok) return { branch: DEFAULT_EXTENSION_BRANCH, switched: true };
+        if (switchRes?.status !== 404) {
+            throw await extensionEndpointError('switch', switchRes, `Could not ensure the ${DEFAULT_EXTENSION_BRANCH} branch.`);
+        }
+
+        // Local `main` is missing: consult the branches endpoint, then switch
+        // `origin/main` so SillyTavern creates a local `main` from it.
+        let branchesRes;
+        try {
+            branchesRes = await postExtensionAction(requestFetch, requestHeaders, 'branches', scope);
+        } catch {
+            throw new Error(`Could not reach SillyTavern to list branches while ensuring the ${DEFAULT_EXTENSION_BRANCH} branch.`);
+        }
+        if (!branchesRes?.ok) {
+            throw await extensionEndpointError('branches', branchesRes, `Could not ensure the ${DEFAULT_EXTENSION_BRANCH} branch.`);
+        }
+        let branches = null;
+        if (typeof branchesRes.json === 'function') branches = await branchesRes.json().catch(() => null);
+        const list = Array.isArray(branches) ? branches : [];
+        const hasLocalMain = list.some((b) => String(b?.name ?? '') === DEFAULT_EXTENSION_BRANCH);
+        const hasOriginMain = list.some((b) => String(b?.name ?? '') === `origin/${DEFAULT_EXTENSION_BRANCH}`);
+        if (!hasLocalMain && !hasOriginMain) {
+            throw new Error(
+                `Could not ensure the ${DEFAULT_EXTENSION_BRANCH} branch for "${repo.folder}": no local or remote main branch exists. ${NON_GIT_REPO_GUIDANCE}`,
+            );
+        }
+        const targetBranch = hasLocalMain ? DEFAULT_EXTENSION_BRANCH : `origin/${DEFAULT_EXTENSION_BRANCH}`;
+        let finalSwitch;
+        try {
+            finalSwitch = await postExtensionAction(requestFetch, requestHeaders, 'switch', {
+                ...scope, branch: targetBranch,
+            });
+        } catch {
+            throw new Error(`Could not reach SillyTavern while switching "${repo.folder}" to ${targetBranch}.`);
+        }
+        if (!finalSwitch?.ok) {
+            throw await extensionEndpointError('switch', finalSwitch, `Could not ensure the ${DEFAULT_EXTENSION_BRANCH} branch.`);
+        }
+        return { branch: DEFAULT_EXTENSION_BRANCH, switched: true };
+    }
+
     async function changeCatalogExtension(action, entryOrId, {
         fetchImpl: requestFetch = getFetch(),
         getRequestHeaders: requestHeaders = getRequestHeaders,
@@ -769,30 +932,30 @@ export function createExtensionLibraryManager({
             const type = disk.get(repo.name);
             if (action === 'install' && type) return { ok: true, reloadRequired: reload.has(repo.name) };
             if (action !== 'install' && !type) throw new Error('The extension folder is missing in SillyTavern.');
+            const scope = { extensionName: repo.folder, global: type === 'global' };
+            let ensured = null;
+            if (action === 'update') {
+                ensured = await ensureMainBranch({ requestFetch, requestHeaders, repo, type });
+            }
+            // Install clones the catalog's pinned branch; update ignores branch and
+            // pulls the current checkout, which ensureMainBranch has already landed on main.
             const body = action === 'install'
-                ? { url: repo.url, global: true }
-                : { extensionName: repo.folder, global: type === 'global' };
+                ? { url: repo.url, global: true, branch: normalizeExtensionBranch(entry?.branch) }
+                : scope;
             let response;
             try {
-                const headers = new Headers(requestHeaders());
-                headers.set('Content-Type', 'application/json');
-                response = await requestFetch(`/api/extensions/${action}`, {
-                    method: 'POST', headers, redirect: 'error', body: JSON.stringify(body),
-                });
+                response = await postExtensionAction(requestFetch, requestHeaders, action, body);
             } catch {
                 throw new Error(`Could not reach SillyTavern to ${action} the extension.`);
             }
             if (!response?.ok) {
-                const reason = {
-                    403: 'Permission denied. Global extensions require a SillyTavern administrator.',
-                    404: 'The endpoint or extension folder is unavailable.',
-                    409: 'The extension folder already exists.',
-                }[response?.status] || 'Check the SillyTavern server logs for details.';
-                throw new Error(`Extension ${action} failed (HTTP ${response?.status || 'error'}). ${reason}`);
+                throw await extensionEndpointError(action, response);
             }
             if (action === 'update' && typeof response.json === 'function') {
                 const result = await response.json().catch(() => null);
                 if (result?.isUpToDate === true) {
+                    // A branch switch already changed files on disk even when main is current.
+                    if (ensured?.switched) reload.add(repo.name);
                     return { ok: true, alreadyUpToDate: true, reloadRequired: reload.has(repo.name) };
                 }
             }
