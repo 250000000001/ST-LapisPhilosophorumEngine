@@ -1,25 +1,29 @@
 /* Scoped Lapis Philosophorum Engine (LPE) Styles (.lpe-*)
- * Clean-room design system inspired by dark frosted obsidian + dual-accent glass palettes
- * (celadon #9AD6CF + gilded peach #F1BE9A) and slim vertical sidebar ergonomics.
- * Inherits SillyTavern SmartTheme CSS variables first, with exact standalone fallbacks. */
+ * Twilight Obsidian, Brushed Antique Gold & Royal Amethyst glass design system.
+ * Inherits SillyTavern layout ergonomics with unified LPE palette tokens. */
 
-:root {
-    --lpe-bg: var(--SmartThemeBlurTintColor, rgba(29, 29, 32, 0.88));
-    --lpe-surface-deep: var(--SmartThemeBorderColor, rgba(23, 23, 23, 1));
-    --lpe-code-bg: var(--SmartThemeShadowColor, rgba(34, 34, 34, 1));
-    --lpe-text: var(--SmartThemeBodyColor, rgba(219, 219, 214, 1));
-    --lpe-text-muted: var(--SmartThemeEmColor, rgba(157, 157, 157, 1));
-    --lpe-bg-elevated: color-mix(in srgb, var(--lpe-bg) 88%, var(--lpe-text));
-    --lpe-accent-1: var(--SmartThemeQuoteColor, rgba(154, 214, 207, 1));
-    --lpe-accent-2: var(--SmartThemeUnderlineColor, rgba(241, 190, 154, 1));
-    --lpe-gradient: linear-gradient(
-        135deg,
-        var(--lpe-accent-1) 30%,
-        color-mix(in srgb, var(--lpe-accent-1) 50%, var(--lpe-accent-2) 50%) 50%,
-        var(--lpe-accent-2) 70%
-    );
-    --lpe-hairline: color-mix(in srgb, var(--lpe-text) 12%, transparent);
-    --lpe-hairline-strong: color-mix(in srgb, var(--lpe-text) 22%, transparent);
+:root:root {
+    --lpe-obsidian: #0d0b14;
+    --lpe-obsidian-2: #151220;
+    --lpe-obsidian-3: #1d192b;
+    --lpe-bg: rgba(15, 12, 24, 0.94);
+    --lpe-surface-deep: #0d0b14;
+    --lpe-code-bg: #151220;
+    --lpe-text: #efe7d6;
+    --lpe-text-muted: rgba(239, 231, 214, 0.66);
+    --lpe-bg-elevated: rgba(29, 25, 43, 0.92);
+    --lpe-accent-1: #d4af5f;
+    --lpe-accent-1-hi: #f1d796;
+    --lpe-accent-2: #9f86e8;
+    --lpe-accent-2-hi: #b5acff;
+    --lpe-violet: #7c6cf0;
+    --lpe-st-blur-tint: var(--SmartThemeBlurTintColor, rgba(15, 12, 24, 0.94));
+    --lpe-st-quote: var(--SmartThemeQuoteColor, #d4af5f);
+    --lpe-st-underline: var(--SmartThemeUnderlineColor, #9f86e8);
+    --lpe-gradient: linear-gradient(135deg, #f1d796 12%, #d4af5f 48%, #9f86e8 92%);
+    --lpe-hairline: rgba(212, 175, 95, 0.22);
+    --lpe-hairline-strong: rgba(212, 175, 95, 0.42);
+    --lpe-purple-line: rgba(159, 134, 232, 0.28);
     --lpe-font-serif: 'Lora', Georgia, 'Palatino Linotype', 'Book Antiqua', Cambria, serif;
     --lpe-font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
     --lpe-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -800,21 +804,21 @@ button[data-lpe-v2-folded="1"]:is(:hover, :focus-visible) {
 #lpe_app_overlay,
 #lpe_rail,
 #lpe_drawer {
-    --lpe-bg-main: var(--lpe-surface-deep, #171717);
-    --lpe-glass: color-mix(in srgb, var(--lpe-bg, rgba(29, 29, 32, 0.88)) 96%, #0b0b0e);
-    --lpe-glass-lit: var(--lpe-bg-elevated, rgba(46, 46, 52, 0.88));
-    --lpe-glass-line: var(--lpe-hairline, rgba(219, 219, 214, 0.12));
-    --lpe-glass-line-hi: var(--lpe-hairline-strong, rgba(219, 219, 214, 0.24));
-    --lpe-border: color-mix(in srgb, var(--lpe-text, #dbdbd6) 14%, transparent);
-    --lpe-muted: var(--lpe-text-muted, #9d9d9d);
-    --lpe-brand: var(--lpe-accent-1, #9ad6cf);
-    --lpe-brand-2: var(--lpe-accent-2, #f1be9a);
-    --lpe-live: var(--lpe-accent-1, #9ad6cf);
-    --lpe-danger: #e88b8b;
-    --lpe-info: var(--lpe-accent-1, #9ad6cf);
-    --lpe-ai: var(--lpe-accent-2, #f1be9a);
-    --lpe-spec: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
-    --lpe-spec-hi: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    --lpe-bg-main: var(--lpe-surface-deep, #0d0b14);
+    --lpe-glass: linear-gradient(180deg, rgba(21, 18, 32, 0.97), rgba(13, 11, 20, 0.98));
+    --lpe-glass-lit: var(--lpe-bg-elevated, rgba(29, 25, 43, 0.92));
+    --lpe-glass-line: var(--lpe-hairline, rgba(212, 175, 95, 0.22));
+    --lpe-glass-line-hi: var(--lpe-hairline-strong, rgba(212, 175, 95, 0.42));
+    --lpe-border: rgba(212, 175, 95, 0.24);
+    --lpe-muted: var(--lpe-text-muted, rgba(239, 231, 214, 0.66));
+    --lpe-brand: var(--lpe-accent-1, #d4af5f);
+    --lpe-brand-2: var(--lpe-accent-2, #9f86e8);
+    --lpe-live: var(--lpe-accent-1, #d4af5f);
+    --lpe-danger: #e2646c;
+    --lpe-info: var(--lpe-accent-1, #d4af5f);
+    --lpe-ai: var(--lpe-accent-2, #9f86e8);
+    --lpe-spec: inset 0 1px 0 rgba(241, 215, 150, 0.1), inset 0 0 0 1px rgba(159, 134, 232, 0.08);
+    --lpe-spec-hi: inset 0 1px 0 rgba(241, 215, 150, 0.22);
     --lpe-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
     --lpe-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     font-family: var(--lpe-font-sans);
@@ -964,11 +968,11 @@ body:not(.movingUI, .waifuMode):has(#lpe_chrome_controls .lpe-tail:not([hidden])
     height: 26px;
     padding: 0;
     box-sizing: border-box;
-    border: 1px solid rgba(154, 214, 207, 0.38);
+    border: 1px solid rgba(212, 175, 95, 0.38);
     border-radius: 0 7px 7px 0;
-    background: rgba(29, 29, 32, 0.94);
+    background: rgba(15, 12, 24, 0.94);
     backdrop-filter: blur(12px);
-    color: #9ad6cf;
+    color: var(--lpe-accent-1, #d4af5f);
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
     cursor: pointer;
     font: 600 0.75rem var(--lpe-font-sans);
@@ -1101,8 +1105,8 @@ body.lpe-rail-docked-left .lpe-rail-collapse-btn i {
 }
 
 .lpe-tail:is(:hover, :focus-visible) {
-    color: #f1be9a;
-    border-color: rgba(241, 190, 154, 0.65);
+    color: var(--lpe-accent-2, #9f86e8);
+    border-color: rgba(159, 134, 232, 0.65);
 }
 
 .lpe-tail:is(:hover, :focus-visible) .lpe-tail-label {
@@ -1611,13 +1615,13 @@ body.lpe-rail-docked-left .lpe-rail-tip {
 #lpe_app_overlay {
     position: fixed;
     inset: 0;
-    z-index: 10010;
+    z-index: 2147483100 !important;
     display: none;
     align-items: center;
     justify-content: center;
-    background: rgba(10, 10, 13, 0.74);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(8, 7, 14, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     font-family: var(--lpe-font-sans);
 }
 
@@ -5212,4 +5216,86 @@ body.lpe-rail-docked-left .lpe-rail-tip {
     .lpe-choice-btn:hover {
         transform: none;
     }
+}
+
+/* Prevent tall stage cards from collapsing inside scrollable flex columns */
+.lpe-drawer-stage > *,
+.lpe-app-stage > * {
+    flex-shrink: 0;
+}
+
+.lpe-health-doll-stage svg {
+    min-height: 220px;
+    width: 100%;
+    display: block;
+}
+
+/* Unified Twilight Obsidian + Antique Gold + Amethyst accents & Control Center extensions */
+.lpe-v2-oversized-wrap .lpe-card-placeholder {
+    border: 1px solid rgba(212, 175, 95, 0.36);
+    background:
+        radial-gradient(120% 80% at 0% 0%, rgba(212, 175, 95, 0.14), transparent 55%),
+        radial-gradient(90% 80% at 100% 100%, rgba(159, 134, 232, 0.12), transparent 55%),
+        linear-gradient(180deg, rgba(21, 18, 32, 0.96), rgba(13, 11, 20, 0.98));
+    color: var(--lpe-text, #efe7d6);
+}
+
+.lpe-error-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid rgba(226, 100, 108, 0.38);
+    border-radius: 12px;
+    background: linear-gradient(180deg, rgba(35, 19, 31, 0.88), rgba(15, 12, 24, 0.94));
+    color: var(--lpe-text, #efe7d6);
+}
+
+.lpe-error-card i {
+    color: #f497a3;
+    font-size: 1.15rem;
+    margin-top: 2px;
+}
+
+#lpe_app_to_drawer {
+    border-color: rgba(159, 134, 232, 0.38);
+}
+
+#lpe_app_to_drawer:hover {
+    border-color: var(--lpe-accent-1-hi, #f1d796);
+    color: var(--lpe-accent-1-hi, #f1d796);
+}
+
+.lpe-cc-companion-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.lpe-cc-companion-shell #lpe_dm_settings,
+.lpe-cc-companion-shell #lpe_tnp_settings {
+    width: 100%;
+    box-sizing: border-box;
+    border-color: rgba(212, 175, 95, 0.28);
+    background:
+        radial-gradient(120% 60% at 10% 0%, rgba(212, 175, 95, 0.08), transparent 55%),
+        radial-gradient(90% 60% at 95% 15%, rgba(159, 134, 232, 0.09), transparent 55%),
+        rgba(15, 12, 24, 0.92);
+}
+
+.lpe-app-window {
+    background:
+        radial-gradient(110% 55% at 10% 0%, rgba(212, 175, 95, 0.1), transparent 52%),
+        radial-gradient(90% 55% at 95% 10%, rgba(159, 134, 232, 0.12), transparent 52%),
+        linear-gradient(180deg, rgba(21, 18, 32, 0.985), rgba(11, 9, 18, 0.99));
+    border-color: rgba(212, 175, 95, 0.38);
+}
+
+#lpe_drawer {
+    background:
+        radial-gradient(120% 55% at 15% 0%, rgba(212, 175, 95, 0.1), transparent 52%),
+        radial-gradient(95% 50% at 90% 10%, rgba(159, 134, 232, 0.1), transparent 54%),
+        linear-gradient(180deg, rgba(21, 18, 32, 0.97), rgba(13, 11, 20, 0.98));
+    border-color: rgba(212, 175, 95, 0.28);
 }

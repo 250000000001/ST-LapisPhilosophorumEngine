@@ -312,7 +312,7 @@ var api={
   roll:rollLocal,
   toast:function(message,level){return post("toast",{message:String(message||""),level:String(level||"info")});},
   fillInput:function(text){return post("fillInput",{text:String(text||"")});},
-  submitInput:function(text){return post("submitInput",{text:String(text||"")});},
+  submitInput:function(text,options){return post("submitInput",{text:String(text||""),autoSend:Boolean(options&&options.autoSend===true)});},
   resize:postResize,
   onStateChange:function(fn){if(typeof fn==="function")stateListeners.add(fn);return function(){stateListeners.delete(fn);};},
   onVarsChange:function(fn){if(typeof fn==="function")varListeners.add(fn);return function(){varListeners.delete(fn);};}
@@ -389,6 +389,7 @@ export function createCardBridgeHost({
     store,
     onFillInput,
     onSubmitInput,
+    canAutoSend,
     onToast,
     onVarsUpdated,
     onResizeFrame,
@@ -583,7 +584,15 @@ export function createCardBridgeHost({
             }
             case 'submitInput': {
                 const text = String(msg.payload?.text || '').slice(0, 16000);
-                const allowAuto = Boolean(getSettings?.()?.rendererAllowAutoSend);
+                const requestedAuto = msg.payload?.autoSend === true;
+                const allowAuto = requestedAuto
+                    && Boolean(getSettings?.()?.rendererAllowAutoSend)
+                    && Boolean(canAutoSend?.(entry));
+                if (requestedAuto && !allowAuto) {
+                    entry.lastSubmitAt = 0;
+                    replyToFrame(entry, replyId, false, null, 'Auto-send requires an active idle chat and the auto-send setting', msgChannel);
+                    return;
+                }
                 const handled = onSubmitInput?.(text, entry, { autoSend: allowAuto });
                 if (handled === false) {
                     entry.lastSubmitAt = 0;

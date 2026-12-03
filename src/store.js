@@ -207,6 +207,14 @@ export function migrateLegacyExtensionSettings(
             if (stored.retry[rk] === undefined) stored.retry[rk] = rv;
         }
     }
+    const defaultMaxKb = Number(defaultSettings?.rendererMaxHtmlKb);
+    if (Number.isFinite(defaultMaxKb) && defaultMaxKb > 512 && !stored.rendererMaxHtmlKbMigratedV2) {
+        const curKb = Number(stored.rendererMaxHtmlKb);
+        if (!Number.isFinite(curKb) || curKb === 512) {
+            stored.rendererMaxHtmlKb = defaultMaxKb;
+        }
+        stored.rendererMaxHtmlKbMigratedV2 = true;
+    }
     return stored;
 }
 

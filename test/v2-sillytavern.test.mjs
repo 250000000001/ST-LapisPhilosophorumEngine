@@ -270,3 +270,26 @@ test('ST installation forwards the DOM adapter and mandatory widget source bindi
         assert.deepEqual(unmounted, [view.mountId]);
     } finally { stop(); }
 });
+
+test('Turn-0 binding tolerates missing chatMetadata and transient swipe_id mismatches', () => {
+    const target = {};
+    const ctx = {
+        extensionSettings: {},
+        chatId: 'turn0-fresh',
+        characterId: 0,
+        characters: [{ avatar: 'dusk.png' }],
+        chat: [{ mes: '```html\n<!DOCTYPE html><html><body>Start</body></html>\n```', swipe_id: 2 }],
+        eventSource: new EventEmitter(),
+        eventTypes: Object.fromEntries(names.map(s => [s, s])),
+    };
+    const stop = installV2({ target, getContext: () => ctx });
+    try {
+        const api = target.__lpeV2Api;
+        const id = api.bindMessage(0);
+        assert.equal(Boolean(ctx.chatMetadata), true);
+        assert.equal(id.characterId, 'dusk.png');
+        assert.equal(ctx.chat[0].lpe_v2_kernel.swipes.length, 1);
+    } finally {
+        stop();
+    }
+});

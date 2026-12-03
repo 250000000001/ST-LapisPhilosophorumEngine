@@ -42,7 +42,18 @@ import {
     tryParseInitVarsFromEntries,
 } from './src/ejsEngine.js';
 import { createCardBridgeHost } from './src/cardBridge.js';
-import { installHljsGuard, uninstallHljsGuard, createCardRenderer, isFrontendHtmlBlock, shouldYieldRenderer } from './src/cardRenderer.js';
+import {
+    installHljsGuard,
+    uninstallHljsGuard,
+    createCardRenderer,
+    isFrontendHtmlBlock,
+    shouldYieldRenderer,
+    utf8ByteLength,
+    extractScreenTitle,
+    extractCleanCodeText,
+    isLpeNativeFrontendHtml,
+    extractUnfencedFrontendHtml,
+} from './src/cardRenderer.js';
 import {
     extractChoices,
     parseChoiceCommand,
@@ -473,6 +484,19 @@ jQuery(() => {
         onFillInput: (text) => {
             fillChatComposer(text);
         },
+        canAutoSend: () => {
+            const ctx = getContextSafe();
+            const sendButton = document.getElementById('send_but');
+            return Boolean(
+                ctx?.chatId
+                && Array.isArray(ctx?.chat)
+                && ctx.chat.length > 0
+                && sendButton
+                && !sendButton.disabled
+                && sendButton.getAttribute('aria-disabled') !== 'true'
+                && document.body?.dataset?.generating !== 'true'
+            );
+        },
         onSubmitInput: (text, entry, { autoSend } = {}) => {
             if (autoSend) {
                 return fillChatComposer(text) && clickChatSend();
@@ -502,6 +526,36 @@ jQuery(() => {
 
     installHljsGuard(getSettings);
 
+    let forcedHugeV2Pres = new WeakSet();
+    const v2OversizedWraps = new Map();
+
+    function removeV2OversizedWrap(preEl) {
+        const rec = v2OversizedWraps.get(preEl);
+        if (!rec) return;
+        rec.wrapEl?.remove?.();
+        preEl?.classList?.remove?.('lpe-code-hidden');
+        v2OversizedWraps.delete(preEl);
+    }
+
+    function cleanupV2OversizedWraps(keepPres = null) {
+        for (const [preEl] of [...v2OversizedWraps]) {
+            if (!preEl?.isConnected || (keepPres && !keepPres.has(preEl))) {
+                removeV2OversizedWrap(preEl);
+            }
+        }
+    }
+
+    function restoreRawHtmlFallbacks(scopeEl = document) {
+        if (!scopeEl?.querySelectorAll) return;
+        for (const rawPre of [...scopeEl.querySelectorAll('pre.lpe-raw-html-source')]) {
+            rawPre.remove();
+        }
+        for (const hiddenChild of [...scopeEl.querySelectorAll('[data-lpe-raw-hidden="1"]')]) {
+            hiddenChild.removeAttribute('data-lpe-raw-hidden');
+            hiddenChild.hidden = false;
+        }
+    }
+
     function scheduleRendererRefresh(delay = 80, epoch = chatEpoch) {
         if (rendererTimer) clearTimeout(rendererTimer);
         rendererTimer = setTimeout(() => {
@@ -513,6 +567,8 @@ jQuery(() => {
 
     function refreshCardSurfaces() {
         if (!cutover?.isActive()) {
+            restoreRawHtmlFallbacks();
+            cleanupV2OversizedWraps();
             cutover?.refreshWidgets([]);
             legacyRendererActive = true;
             cardRenderer.refreshAll();
@@ -523,28 +579,143 @@ jQuery(() => {
             cardBridgeHost.unregisterAll();
             legacyRendererActive = false;
         }
+        if (typeof cutover.migrateLegacy === 'function') cutover.migrateLegacy();
+        seedEmbeddedCharacterInitVars();
         const settings = getSettings();
-        if (!settings.rendererEnabled || shouldYieldRenderer(settings)) {
+        if (!settings.rendererEnabled) {
+            restoreRawHtmlFallbacks();
+            cleanupV2OversizedWraps();
             cutover.refreshWidgets([]);
             return;
         }
+        const yieldToExternal = shouldYieldRenderer(settings);
         const chat = getContextSafe().chat || [];
         const floors = Math.max(0, Number(settings.rendererDepth) || 0);
         const limit = Math.max(64, Number(settings.rendererMaxHtmlKb) || 2048) * 1024;
         const candidates = [];
+        const activeOversizedPres = new Set();
+
         for (const node of document.querySelectorAll('#chat .mes[mesid]')) {
             const index = Number(node.getAttribute('mesid'));
             if (!Number.isSafeInteger(index) || !chat[index] || chat[index].is_user ||
                 (floors && index < chat.length - floors)) continue;
-            for (const [slot, code] of [...node.querySelectorAll('.mes_text pre > code')].entries()) {
-                const html = code.textContent;
-                if (!html || html.length > limit || !isFrontendHtmlBlock(html)) continue;
-                const identity = cutover.resolveIdentity(index);
-                if (identity) candidates.push({ identity, html, target: code.parentElement,
-                    mountId: 'lpe-inline:' + index + ':' + slot });
+            const mesTextEl = node.querySelector('.mes_text');
+            if (!mesTextEl) continue;
+
+            const nonSyntheticPres = [...mesTextEl.querySelectorAll('pre')]
+                .filter((p) => !p.classList.contains('lpe-raw-html-source'));
+            const hasRealFrontendPre = nonSyntheticPres.some((pre) => isFrontendHtmlBlock(extractCleanCodeText(pre)));
+            if (!hasRealFrontendPre) {
+                const msg = chat[index];
+                const rawText = (Array.isArray(msg.swipes) && msg.swipes[msg.swipe_id ?? 0] != null)
+                    ? msg.swipes[msg.swipe_id ?? 0]
+                    : msg.mes;
+                const rawHtml = extractUnfencedFrontendHtml(rawText);
+                if (rawHtml) {
+                    let rawPre = mesTextEl.querySelector('pre.lpe-raw-html-source');
+                    if (!rawPre) {
+                        rawPre = document.createElement('pre');
+                        rawPre.className = 'lpe-raw-html-source';
+                        const codeEl = document.createElement('code');
+                        rawPre.appendChild(codeEl);
+                        mesTextEl.appendChild(rawPre);
+                    }
+                    const codeEl = rawPre.querySelector('code') || rawPre;
+                    if (codeEl.textContent !== rawHtml) codeEl.textContent = rawHtml;
+                    for (const child of [...mesTextEl.children]) {
+                        if (child !== rawPre && !child.classList?.contains('lpe-card-frame-wrap') &&
+                            !child.hasAttribute('data-lpe-v2-folded') && !child.classList?.contains('lpe-card-confirm-bar')) {
+                            const txt = child.textContent || '';
+                            if (/<!DOCTYPE\s+html|<html\b|<head\b|<body\b|<style\b|<script\b/i.test(txt)) {
+                                child.setAttribute('data-lpe-raw-hidden', '1');
+                                child.hidden = true;
+                            }
+                        }
+                    }
+                } else {
+                    restoreRawHtmlFallbacks(mesTextEl);
+                }
+            } else {
+                restoreRawHtmlFallbacks(mesTextEl);
+            }
+
+            const pres = [...mesTextEl.querySelectorAll('pre')];
+            let slot = 0;
+            for (const pre of pres) {
+                const html = extractCleanCodeText(pre);
+                if (!html || !isFrontendHtmlBlock(html)) continue;
+                if (yieldToExternal && !isLpeNativeFrontendHtml(html)) continue;
+                const byteLen = utf8ByteLength(html);
+                const isForced = forcedHugeV2Pres.has(pre);
+                if (byteLen > limit && !isForced) {
+                    activeOversizedPres.add(pre);
+                    const existingRec = v2OversizedWraps.get(pre);
+                    const sourceOpen = Boolean(existingRec?.sourceOpen);
+                    pre.classList.toggle('lpe-code-hidden', !sourceOpen);
+                    if (!existingRec || !existingRec.wrapEl?.isConnected || existingRec.byteLen !== byteLen) {
+                        removeV2OversizedWrap(pre);
+                        const wrap = document.createElement('div');
+                        wrap.className = 'lpe-card-frame-wrap is-placeholder lpe-v2-oversized-wrap';
+                        const box = document.createElement('div');
+                        box.className = 'lpe-card-placeholder';
+                        const title = extractScreenTitle(html);
+                        const kb = (byteLen / 1024).toFixed(1);
+                        const textSpan = document.createElement('span');
+                        textSpan.className = 'lpe-card-ph-text';
+                        const icon = document.createElement('i');
+                        icon.className = 'fa-solid fa-shield-halved';
+                        const titleEl = document.createElement('b');
+                        titleEl.textContent = title;
+                        textSpan.append(icon, ' ', titleEl, ` — Oversized interactive screen (${kb} KB)`);
+                        const btns = document.createElement('span');
+                        btns.className = 'lpe-card-ph-btns';
+                        const loadBtn = document.createElement('button');
+                        loadBtn.type = 'button';
+                        loadBtn.className = 'lpe-mini-btn lpe-card-load-btn';
+                        loadBtn.textContent = 'Load Interactive Interface';
+                        loadBtn.addEventListener('click', () => {
+                            forcedHugeV2Pres.add(pre);
+                            refreshCardSurfaces();
+                        });
+                        const srcBtn = document.createElement('button');
+                        srcBtn.type = 'button';
+                        srcBtn.className = 'lpe-mini-btn lpe-card-src-btn';
+                        srcBtn.textContent = 'Show Source';
+                        srcBtn.addEventListener('click', () => {
+                            const rec = v2OversizedWraps.get(pre);
+                            if (!rec) return;
+                            rec.sourceOpen = !rec.sourceOpen;
+                            pre.classList.toggle('lpe-code-hidden', !rec.sourceOpen);
+                            srcBtn.textContent = rec.sourceOpen ? 'Hide Source' : 'Show Source';
+                        });
+                        btns.append(loadBtn, srcBtn);
+                        box.append(textSpan, btns);
+                        wrap.appendChild(box);
+                        pre.after(wrap);
+                        v2OversizedWraps.set(pre, { wrapEl: wrap, byteLen, sourceOpen: false });
+                    }
+                    slot++;
+                    continue;
+                }
+                removeV2OversizedWrap(pre);
+                let identity = null;
+                try {
+                    identity = cutover.resolveIdentity(index);
+                } catch {
+                    identity = null;
+                }
+                if (identity) {
+                    candidates.push({ identity, html, target: pre, mountId: 'lpe-inline:' + index + ':' + slot, isForced });
+                }
+                slot++;
             }
         }
-        cutover.refreshWidgets(candidates);
+        cleanupV2OversizedWraps(activeOversizedPres);
+        const forcedCandidates = candidates.filter((c) => c.isForced).slice(-6);
+        const normalCandidates = candidates.filter((c) => !c.isForced).slice(-Math.max(0, 6 - forcedCandidates.length));
+        cutover.refreshWidgets([...normalCandidates, ...forcedCandidates].map(({ identity, html, target, mountId }) => ({
+            identity, html, target, mountId,
+        })));
     }
 
     function cancelScheduledRefreshes() {
@@ -1209,7 +1380,9 @@ jQuery(() => {
 
     function seedEmbeddedCharacterInitVars() {
         const ctxNow = getContextSafe();
-        if (!ctxNow?.chatId) return false;
+        if (!ctxNow?.chatId && !ctxNow?.getCurrentChatId?.() && !ctxNow?.chatMetadata && !(ctxNow?.chat?.length > 0)) {
+            return false;
+        }
         const chId = Number(ctxNow.characterId);
         const activeChar = Number.isFinite(chId) && Array.isArray(ctxNow.characters) ? ctxNow.characters[chId] : null;
         const embeddedEntries = activeChar?.data?.character_book?.entries;
@@ -1226,6 +1399,8 @@ jQuery(() => {
         cutover?.onChatChanged();
         cancelPendingAccept();
         cancelScheduledRefreshes();
+        forcedHugeV2Pres = new WeakSet();
+        cleanupV2OversizedWraps();
         lastReceivedInfo = null;
         lastWiEntries = [];
         cardRenderer.teardownAll();
@@ -1234,6 +1409,7 @@ jQuery(() => {
         const chatAtEvent = getContextSafe().chatId;
         workerClient.stopForOtherChats(chatAtEvent);
         appPopup?.syncChrome?.();
+        setTimeout(() => { if (myEpoch === chatEpoch) refreshCardSurfaces(); }, 25);
         setTimeout(() => {
             if (myEpoch !== chatEpoch) return;
             if (cutover?.isActive()) cutover.migrateLegacy();
@@ -1251,13 +1427,16 @@ jQuery(() => {
             scheduleRendererRefresh(80, myEpoch);
             installChoiceDelegation();
             setTimeout(() => { if (myEpoch === chatEpoch) mountChoiceBars(); }, 300);
+            setTimeout(() => { if (myEpoch === chatEpoch) refreshCardSurfaces(); }, 450);
         }, 250);
     });
 
     for (const evt of [
+        event_types.CHAT_LOADED,
         event_types.CHARACTER_MESSAGE_RENDERED,
         event_types.USER_MESSAGE_RENDERED,
         event_types.MESSAGE_UPDATED,
+        event_types.MESSAGE_SWIPED,
         event_types.MORE_MESSAGES_LOADED,
     ]) {
         if (evt) eventSource.on(evt, () => {
@@ -1321,6 +1500,10 @@ jQuery(() => {
             onSettingsChanged: handleSettingsChanged,
         });
         syncSettingsUI(getSettings());
+        scheduleRendererRefresh(120);
+        try {
+            window.dispatchEvent?.(new CustomEvent('lpe:control-center-ready'));
+        } catch { /* ignore */ }
     }
 
     if (event_types.APP_READY) {
@@ -1334,6 +1517,9 @@ jQuery(() => {
 
     let disposeV2;
     const disposeAll = () => {
+        appPopup?.dispose?.();
+        restoreRawHtmlFallbacks();
+        cleanupV2OversizedWraps();
         cutover?.dispose();
         liveWidgetHost?.dispose();
         disposeV2?.();
@@ -1468,6 +1654,13 @@ jQuery(() => {
         registerRailAction: appPopup.registerRailAction,
         unregisterRailAction: appPopup.unregisterRailAction,
         syncRailExtensions: appPopup.syncRailExtensions,
+        registerPanel: appPopup.registerPanel,
+        unregisterPanel: appPopup.unregisterPanel,
+        notifyPanelOpened: appPopup.notifyPanelOpened,
+        bringPanelToFront: appPopup.bringPanelToFront,
+        registerControlCenterTab: appPopup.registerControlCenterTab,
+        unregisterControlCenterTab: appPopup.unregisterControlCenterTab,
+        openControlCenter: appPopup.openControlCenter,
     };
 
     liveWidgetHost = createCutoverWidgetHost({

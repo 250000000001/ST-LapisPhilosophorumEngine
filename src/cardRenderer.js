@@ -44,10 +44,41 @@ function hashStringExact(text, suffix = '') {
     return `${(h >>> 0).toString(36)}:${s.length}:${suffix}`;
 }
 
-function utf8ByteLength(text) {
+export function utf8ByteLength(text) {
     const s = String(text || '');
     if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
     return s.length * 2;
+}
+
+export function extractScreenTitle(html) {
+    const m = String(html || '').match(/<title\b[^>]*>([^<]{1,64})<\/title>/i);
+    return m ? m[1].trim() : 'Interactive Screen';
+}
+
+/** Extract clean code text from a `<pre>` element, stripping copy-button chrome if present. */
+export function extractCleanCodeText(preEl) {
+    if (!preEl) return '';
+    const sourceEl = preEl.querySelector?.('code') || preEl;
+    if (sourceEl?.querySelector?.('.code-copy, button[aria-label*="copy" i], .copy-button')) {
+        const clone = sourceEl.cloneNode(true);
+        clone.querySelectorAll('.code-copy, button, .copy-button').forEach((n) => n.remove());
+        return clone.textContent || '';
+    }
+    return sourceEl?.textContent || '';
+}
+
+/** Detect cards that target the LPE native widget/card bridge even when external renderers exist. */
+export function isLpeNativeFrontendHtml(html) {
+    if (typeof html !== 'string' || !html) return false;
+    return /\bLPECard\b|lpe-widget-bridge|<!--\s*lpe-(?:screen|widget)\s*-->|data-lpe-screen\s*=/i.test(html);
+}
+
+/** Extract an unfenced full HTML document from raw message text (ignoring fenced markdown blocks). */
+export function extractUnfencedFrontendHtml(rawText) {
+    if (typeof rawText !== 'string' || rawText.length < 16) return null;
+    const unfenced = rawText.replace(/```[\s\S]*?```/g, '');
+    const match = unfenced.match(/<!DOCTYPE\s+html\b[\s\S]*?<\/html>|<html\b[^>]*>[\s\S]*?<\/html>/i);
+    return match ? match[0].trim() : null;
 }
 
 /** Auto-yield to official JS-Slash-Runner (`window.TavernHelper`) when installed and auto-yield is ON. */
@@ -510,11 +541,6 @@ export function createCardRenderer({
         return wrap;
     }
 
-    function extractScreenTitle(html) {
-        const m = String(html || '').match(/<title\b[^>]*>([^<]{1,64})<\/title>/i);
-        return m ? m[1].trim() : 'Interactive Screen';
-    }
-
     function mountIframeForPre(preEl, codeText, { mesId, settings, collapseMode }) {
         const allowExternal = Boolean(settings.rendererAllowExternalResources);
         const useBlob = settings.rendererUseBlobUrl !== false;
@@ -680,8 +706,7 @@ export function createCardRenderer({
             const mesId = Number(mesEl.getAttribute('mesid'));
             const pres = mesEl.querySelectorAll('.mes_text pre');
             for (const preEl of pres) {
-                const codeEl = preEl.querySelector('code') || preEl;
-                const codeText = codeEl.textContent || '';
+                const codeText = extractCleanCodeText(preEl);
                 if (!isFrontendHtmlBlock(codeText)) {
                     const prevRec = mounted.get(preEl);
                     if (prevRec) {

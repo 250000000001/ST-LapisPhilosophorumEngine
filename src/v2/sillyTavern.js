@@ -15,7 +15,14 @@ function fileKey(ctx) {
     return JSON.stringify([ctx.groupId ?? characterKey(ctx) ?? '', ctx.chatId ?? ctx.getCurrentChatId?.()]);
 }
 
-function activeIdentity(message, swipeIndex = message?.swipe_id ?? 0) {
+function normalizeSwipeIndex(message) {
+    const raw = message?.swipe_id ?? 0;
+    if (!Number.isSafeInteger(raw) || raw < 0) return 0;
+    const swipesLen = Array.isArray(message?.swipes) ? message.swipes.length : 0;
+    return Math.min(raw, swipesLen);
+}
+
+function activeIdentity(message, swipeIndex = normalizeSwipeIndex(message)) {
     const record = message?.[namespace];
     const swipeId = record?.swipes?.[swipeIndex];
     if (!swipeId) return undefined;
@@ -27,7 +34,7 @@ function sequenceOf(record) {
     return (record?.checkpoint?.sequence ?? 0) + (record?.events.length ?? 0);
 }
 
-function createMetadataStorage(getContext, settings, saveSettings, saveChat) {
+function createMetadataStorage(getContext, settings, saveSettings, saveChat, ensureMetadata) {
     const previous = settings[namespace];
     if (previous !== undefined && (!previous || typeof previous !== 'object' ||
         (previous.events !== undefined && !Array.isArray(previous.events)))) throw new Error('Invalid v2 storage');
@@ -54,7 +61,8 @@ function createMetadataStorage(getContext, settings, saveSettings, saveChat) {
 
     function current(id) {
         const ctx = getContext();
-        const record = ctx.chatMetadata?.[namespace];
+        const meta = ensureMetadata(ctx, { create: false });
+        const record = meta?.[namespace];
         if (record?.id !== id || record.file !== fileKey(ctx)) throw new Error('Chat journal is unavailable in the current chat');
         return record;
     }
@@ -121,7 +129,24 @@ export function installV2({
         const initial = getContext();
         const settings = initial.extensionSettings;
         if (!settings) throw new Error('Missing SillyTavern user settings');
-        const storage = journalStorage ?? createMetadataStorage(getContext, settings, saveSettings, saveChat);
+        const detachedMetadata = new Map();
+        const ensureMetadata = (ctx, { create = true } = {}) => {
+            if (!ctx || typeof ctx !== 'object') return null;
+            if (ctx.chatMetadata) return ctx.chatMetadata;
+            const key = fileKey(ctx);
+            if (detachedMetadata.has(key)) {
+                ctx.chatMetadata = detachedMetadata.get(key);
+                return ctx.chatMetadata;
+            }
+            if (create && (Array.isArray(ctx.chat) || ctx.chatId !== undefined)) {
+                const fresh = {};
+                detachedMetadata.set(key, fresh);
+                ctx.chatMetadata = fresh;
+                return fresh;
+            }
+            return null;
+        };
+        const storage = journalStorage ?? createMetadataStorage(getContext, settings, saveSettings, saveChat, ensureMetadata);
         const known = new Map();
         host = createHost({
             chatStorage: storage, grants: settings[namespace]?.grants ?? {}, onHostError: report, widgets,
@@ -139,13 +164,14 @@ export function installV2({
         const { api } = host;
 
         function bindChat(ctx) {
-            if (!ctx.chatMetadata) throw new Error('No loaded SillyTavern chat');
+            const meta = ensureMetadata(ctx, { create: true });
+            if (!meta) throw new Error('No loaded SillyTavern chat');
             const file = fileKey(ctx);
-            let chat = ctx.chatMetadata[namespace];
+            let chat = meta[namespace];
             if (chat?.file !== file) {
                 const characterId = characterKey(ctx);
                 chat = { file, id: makeId('chat'), ...(characterId ? { characterId } : {}) };
-                ctx.chatMetadata[namespace] = chat;
+                meta[namespace] = chat;
             }
             host.activateChat(chat.id);
             if (!known.has(chat.id)) {
@@ -180,10 +206,7 @@ export function installV2({
             for (let n = 0; n <= index; n++) {
                 const message = ctx.chat[n];
                 if (!message) continue;
-                const swipe = message.swipe_id ?? 0;
-                if (!Number.isSafeInteger(swipe) || swipe < 0 || swipe > (message.swipes?.length ?? 0)) {
-                    throw new Error('Invalid ST swipe');
-                }
+                const swipe = normalizeSwipeIndex(message);
                 let record = message[namespace];
                 if (record?.chatId !== prior.chatId || seen.has(record.messageId)) {
                     record = { chatId: prior.chatId, messageId: makeId('message'), swipes: [],
@@ -198,7 +221,7 @@ export function installV2({
                     next.swipes[swipe] = makeId('swipe');
                     message[namespace] = next;
                     try {
-                        prior = api.open(activeIdentity(message), next.parent ?? undefined);
+                        prior = api.open(activeIdentity(message, swipe), next.parent ?? undefined);
                         } catch (error) {
                         if (old === undefined) delete message[namespace];
                         else message[namespace] = old;
@@ -207,7 +230,7 @@ export function installV2({
                     live.set(prior.swipeId, prior);
                     if (journalStorage) saveChat?.();
                 } else {
-                    prior = api.open(activeIdentity(message), record.parent ?? undefined);
+                    prior = api.open(activeIdentity(message, swipe), record.parent ?? undefined);
                     live.set(prior.swipeId, prior);
                 }
             }
