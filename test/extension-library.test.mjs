@@ -137,11 +137,12 @@ test('repo manifest JSON validates and matches the bundled fallback catalog', as
     const manifestPath = new URL(`../${DEFAULT_EXTENSION_CATALOG_PATH}`, import.meta.url);
     const raw = await readFile(manifestPath, 'utf8');
     const parsed = parseExtensionManifest(raw, { manifestUrl: DEFAULT_EXTENSION_MANIFEST_URL });
-    assert.equal(parsed.extensions.length, 5);
+    assert.equal(parsed.extensions.length, 7);
     assert.deepEqual(parsed.warnings, []);
 
     const temp = parsed.extensions.find((x) => x.id === 'st-lpe-temporary-npcs');
     assert.ok(temp);
+    assert.equal(temp.version, '1.0.0');
     assert.equal(temp.repoUrl, 'https://github.com/250000000001/ST-LPE-Temporary-NPCs');
     assert.match(temp.summary, /3-turn decay/);
     assert.match(temp.summary, /same-name refresh/);
@@ -151,8 +152,8 @@ test('repo manifest JSON validates and matches the bundled fallback catalog', as
     const memory = parsed.extensions.find((x) => x.id === 'st-lpe-dynamic-memory');
     assert.ok(memory);
     assert.equal(memory.repoUrl, 'https://github.com/250000000001/ST-LPE-Dynamic-Memory');
-    assert.match(memory.version, /preview/);
-    assert.ok(memory.tags.includes('preview'));
+    assert.equal(memory.version, '1.0.0');
+    assert.ok(memory.tags.includes('fading'));
     assert.match(memory.summary, /lorebook/i);
     assert.match(memory.summary, /fading memory/i);
 
@@ -191,11 +192,21 @@ test('repo manifest JSON validates and matches the bundled fallback catalog', as
     assert.match(rpg.summary, /inventory/i);
 
     const bundled = getBundledExtensionManifest({ manifestUrl: DEFAULT_EXTENSION_MANIFEST_URL });
-    assert.deepEqual(
-        bundled.extensions.map((x) => [x.id, x.repoUrl]),
-        parsed.extensions.map((x) => [x.id, x.repoUrl]),
-    );
-    assert.equal(BUNDLED_EXTENSION_CATALOG.extensions.length, 5);
+    for (const [id, name, version, repo, feature] of [
+        ['st-lpe-music-player', 'LPE Music Player', '0.1.0', 'ST-LPE-Music-Player', /Open-on-YouTube/],
+        ['st-lpe-image-transcribe', 'LPE Image Transcribe', '1.0.0', 'ST-LPE-Image-Transcribe', /Clerk\/memory bypass/],
+    ]) {
+        const entry = parsed.extensions.find((x) => x.id === id);
+        assert.ok(entry);
+        assert.equal(entry.name, name);
+        assert.equal(entry.version, version);
+        assert.equal(entry.repoUrl, `https://github.com/250000000001/${repo}`);
+        assert.equal(entry.homepage, entry.repoUrl);
+        assert.match(entry.summary, feature);
+    }
+    assert.deepEqual(JSON.parse(raw), BUNDLED_EXTENSION_CATALOG);
+    assert.deepEqual(bundled.extensions, parsed.extensions);
+    assert.equal(BUNDLED_EXTENSION_CATALOG.extensions.length, 7);
 });
 
 test('extension entries merge catalog and installed state with offline fallback', () => {
@@ -295,13 +306,13 @@ test('extension manager ignores legacy installed flags and survives an unreachab
     });
 
     const before = mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-    assert.equal(before.counts.total, 5);
-    assert.equal(before.counts.availableCount, 5);
+    assert.equal(before.counts.total, 7);
+    assert.equal(before.counts.availableCount, 7);
 
     const fallback = await mgr.refreshCatalog();
     assert.equal(fallback.fallback, true);
     assert.match(fallback.fallbackReason, /network down/);
-    assert.equal(fallback.extensions.length, 5);
+    assert.equal(fallback.extensions.length, 7);
     assert.equal(settings.extensionLibrary.cachedManifest.fallback, true);
 
     assert.equal(mgr.getCatalog().counts.installedCount, 0);
@@ -330,16 +341,16 @@ test('extension manager falls back to bundled catalog on HTTP 404', async () => 
     assert.equal(fetches, 1);
     assert.equal(parsed.fallback, true);
     assert.match(parsed.fallbackReason, /HTTP 404/);
-    assert.equal(parsed.extensions.length, 5);
+    assert.equal(parsed.extensions.length, 7);
     assert.deepEqual(
         parsed.extensions.map((x) => x.id),
-        ['st-lpe-temporary-npcs', 'st-lpe-dynamic-memory', 'st-lpe-creator-studio', 'st-lpe-custom-panel', 'st-lpe-rpg'],
+        ['st-lpe-temporary-npcs', 'st-lpe-dynamic-memory', 'st-lpe-creator-studio', 'st-lpe-custom-panel', 'st-lpe-rpg', 'st-lpe-music-player', 'st-lpe-image-transcribe'],
     );
     assert.equal(settings.extensionLibrary.cachedManifest.fallback, true);
 
     const available = mgr.getCatalog({ categoryFilter: 'all', statusFilter: 'all' });
-    assert.equal(available.counts.total, 5);
-    assert.equal(available.counts.availableCount, 5);
+    assert.equal(available.counts.total, 7);
+    assert.equal(available.counts.availableCount, 7);
 
 });
 

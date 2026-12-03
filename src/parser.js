@@ -18,15 +18,31 @@ import {
     isEmptySentinel,
 } from './schema.js';
 import { normalizeHealthState, hasExplicitHealthData } from './healthDoll.js';
+import { findStateControlBlocks, getLeakedState, stripTextRanges } from './stateLeak.js';
 
-function getSectionRaw(body, name) {
-    const re = new RegExp(`<state:${name}\\b[^>]*>([\\s\\S]*?)<\\/state:${name}\\s*>`, 'i');
-    const m = body.match(re);
-    if (m) return m[1];
-    // Tolerate a truncated closing tag up to the next <state: or </internal_states>
-    const openRe = new RegExp(`<state:${name}\\b[^>]*>([\\s\\S]*?)(?=<state:|<\\/internal_states>|$)`, 'i');
-    const om = body.match(openRe);
-    return om ? om[1] : '';
+const stateSectionNames = new Set([...SECTIONS, 'custom_trackers', 'health'].map(name => name.toLowerCase()));
+const worldFields = ['loc', 'time', 'date', 'weather', 'room', 'user_pos', 'entries', 'obstacles', 'audio', 'pacing', 'day'];
+
+function getStateSections(body) {
+    const sections = new Map();
+    let section;
+    const finish = end => {
+        if (section && !sections.has(section.name)) sections.set(section.name, body.slice(section.start, end));
+        section = undefined;
+    };
+    const controls = /<(\/?)state:([a-z_][a-z0-9_]*)(?=[\s/>])[^<>]*>/gi;
+    for (const match of body.matchAll(controls)) {
+        const closing = Boolean(match[1]);
+        const key = match[2].toLowerCase();
+        if (!closing || section?.name === key) finish(match.index);
+        if (!closing && stateSectionNames.has(key)) {
+            if (match[0].endsWith('/>')) {
+                if (!sections.has(key)) sections.set(key, '');
+            } else section = { name: key, start: match.index + match[0].length };
+        }
+    }
+    finish(body.length);
+    return sections;
 }
 
 function getAllBlocks(text, tagName) {
@@ -46,16 +62,29 @@ function getField(block, tagName) {
     return decodeXmlEntities(m[1].trim());
 }
 
-function parseWorld(raw) {
-    const w = emptyState().world;
-    if (!raw) return w;
-    const ctRaw = getField(raw, 'ct');
-    const ctNum = parseInt(ctRaw, 10);
-    w.ct = Number.isFinite(ctNum) ? ctNum : 0;
-    for (const k of ['loc', 'time', 'date', 'weather', 'room', 'user_pos', 'entries', 'obstacles', 'audio', 'pacing']) {
-        w[k] = getField(raw, k);
+function getKvField(raw, keys) {
+    const aliases = keys.join('|');
+    const re = new RegExp(`^[ \\t]*(?:[-*][ \\t]+)?(?:\\*\\*(?:${aliases})\\*\\*|(?:${aliases}))[ \\t]*:[ \\t]*([^\\r\\n]*)`, 'im');
+    return decodeXmlEntities(re.exec(raw)?.[1].trim() ?? '');
+}
+
+function getStateField(raw, name, aliases = []) {
+    for (const key of [name, ...aliases]) {
+        const value = getField(raw, key);
+        if (value) return value;
     }
-    if (!w.pacing) w.pacing = 'FLOW';
+    return getKvField(raw, [name, ...aliases]);
+}
+
+function parseWorld(raw, partial = false) {
+    const w = partial ? {} : emptyState().world;
+    if (!raw) return w;
+    const ct = Number.parseInt(getStateField(raw, 'ct'), 10);
+    if (Number.isSafeInteger(ct)) w.ct = ct;
+    for (const key of worldFields) {
+        const value = getStateField(raw, key, key === 'loc' ? ['location'] : []);
+        if (value) w[key] = value;
+    }
     return w;
 }
 
@@ -103,14 +132,84 @@ function parseOffscreen(raw) {
     }).filter((e) => !isEmptySentinel(e.name));
 }
 
+function humanizeId(id) {
+    return id.replace(/[_-]+/g, ' ').replace(/(^|\s)\p{L}/gu, letter => letter.toUpperCase());
+}
+
+function splitInlineFields(raw, keys) {
+    const separator = new RegExp(`(?:[|;/,][ \\t]{0,32}|[ \\t])(?=(?:\\*\\*)?(?:${keys})[ \\t]*(?:\\*\\*)?[ \\t]*:)`, 'gi');
+    return raw.replace(separator, '\n');
+}
+
+function parseRoom(raw, kind, { lineBased = false, activeMap = '∅' } = {}) {
+    const roomKeys = 'id|room_id|map_id|name|room_name|dim|bbox|anchor|features|adj|grid|occupants|exits|style|elev|objects';
+    const body = lineBased ? splitInlineFields(raw, roomKeys) : raw;
+    const field = (key, aliases) => getStateField(body, key, aliases);
+    let id = field('id', ['room_id']);
+    let name = field('name', ['room_name']);
+    if (lineBased) {
+        const header = body.trim().split(/\r?\n/, 1)[0].replace(/^[-*][ \t]+/, '').trimEnd();
+        // Compact room records can supply an ID followed by a parenthesized or delimited name.
+        const parts = /^\[?([\w-]+)\]?[ \t]*(?:\(([^()]*)\)|[|—:][ \t]*(.+))$/u.exec(header);
+        const labeled = new RegExp(`^(?:\\*\\*)?(?:${roomKeys})(?:\\*\\*)?[ \\t]*:`, 'i').test(header);
+        if (parts && !labeled) {
+            id ||= parts[1];
+            name ||= (parts[2] ?? parts[3]).trim();
+        } else if (header && !labeled && !/[<>:={\[]/.test(header) && !isEmptySentinel(header)) {
+            if (/^[a-z0-9_-]+$/.test(header)) id ||= header;
+            else name ||= header;
+        }
+        if (isEmptySentinel(id) && !isEmptySentinel(name)) {
+            id = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '');
+        }
+        if (isEmptySentinel(name) && !isEmptySentinel(id)) name = humanizeId(id);
+    }
+    if (isEmptySentinel(id)) return null;
+    let objects = [];
+    const rawObjects = field('objects');
+    if (!isEmptySentinel(rawObjects)) {
+        try {
+            const parsed = JSON.parse(rawObjects);
+            if (Array.isArray(parsed)) objects = parsed;
+        } catch { /* Keep an empty list if an object record was truncated. */ }
+    }
+    const elev = Number(field('elev'));
+    return {
+        id, kind, name,
+        map_id: field('map_id') || activeMap,
+        dim: field('dim'),
+        bbox: field('bbox'),
+        anchor: field('anchor') || '∅',
+        features: field('features') || '∅',
+        adj: field('adj') || '∅',
+        grid: field('grid'),
+        occupants: field('occupants') || '∅',
+        exits: field('exits') || '∅',
+        style: field('style'),
+        elev: Number.isFinite(elev) ? elev : 0,
+        objects,
+    };
+}
+
 function parseLocations(raw) {
     const out = emptyState().locations;
     if (!raw) return out;
-    const mapIdxRaw = getField(raw, 'map_index') || (raw.match(/<map_index>([\s\S]*?)<\/map_index>/i)?.[1] ?? '');
+    const mapIdxRaw = getField(raw, 'map_index');
+    const lineBody = splitInlineFields(raw, 'loc_rend|loc_load|active_map_id|active_level|map_index');
+    const index = out.map_index;
+    const compactMaps = new Map();
+    const compactIndex = getKvField(lineBody, ['map_index']) || mapIdxRaw;
+    for (const [, id, level] of compactIndex.matchAll(/\b([a-z][a-z0-9_-]*)[ \t]*\([ \t]*(-?\d+)[ \t]*\)/gi)) {
+        if (!compactMaps.has(id)) compactMaps.set(id, new Set());
+        compactMaps.get(id).add(level);
+    }
+    const activeMap = getStateField(mapIdxRaw, 'active_map_id') || getStateField(lineBody, 'active_map_id');
+    const activeLevel = getStateField(mapIdxRaw, 'active_level') || getStateField(lineBody, 'active_level');
+    if (activeMap) index.active_map_id = activeMap;
+    else if (compactMaps.size) index.active_map_id = compactMaps.keys().next().value;
+    index.active_level = activeLevel || compactMaps.get(index.active_map_id)?.values().next().value || '0';
     if (mapIdxRaw) {
-        out.map_index.active_map_id = getField(mapIdxRaw, 'active_map_id') || '∅';
-        out.map_index.active_level = getField(mapIdxRaw, 'active_level') || '0';
-        out.map_index.maps = getAllBlocks(mapIdxRaw, 'map').map((mBlk) => ({
+        index.maps = getAllBlocks(mapIdxRaw, 'map').map((mBlk) => ({
             id: getField(mBlk, 'id'),
             name: getField(mBlk, 'name'),
             levels: getAllBlocks(mBlk, 'level').map((lBlk) => ({
@@ -120,46 +219,34 @@ function parseLocations(raw) {
             main_exit: getField(mBlk, 'main_exit') || '∅',
         })).filter((m) => !isEmptySentinel(m.id));
     }
+    if (!index.maps.length && (compactMaps.size || getKvField(lineBody, ['active_map_id']))) {
+        if (!isEmptySentinel(index.active_map_id)) {
+            if (!compactMaps.has(index.active_map_id)) compactMaps.set(index.active_map_id, new Set());
+            compactMaps.get(index.active_map_id).add(index.active_level);
+        }
+        index.maps = [...compactMaps].map(([id, levels]) => ({
+            id, name: humanizeId(id), levels: [...levels].map(z => ({ z, name: '' })), main_exit: '∅',
+        }));
+    }
 
-    const rooms = [];
-    const roomRe = /<loc_(rend|load)\b[^>]*>([\s\S]*?)<\/loc_\1\s*>/gi;
-    let rm;
-    while ((rm = roomRe.exec(raw)) !== null) {
-        const kind = rm[1].toLowerCase();
-        const rBlk = rm[2];
-        const id = getField(rBlk, 'id');
-        if (isEmptySentinel(id)) continue;
-        const rawObjects = getField(rBlk, 'objects');
-        let objects = [];
-        if (rawObjects && !isEmptySentinel(rawObjects)) {
-            try {
-                const parsed = JSON.parse(rawObjects);
-                if (Array.isArray(parsed)) objects = parsed;
-            } catch {
-                objects = [];
+    for (const [, kind, body] of raw.matchAll(/<loc_(rend|load)\b[^>]*>([\s\S]*?)<\/loc_\1\s*>/gi)) {
+        const room = parseRoom(body, kind.toLowerCase());
+        if (room) out.rooms.push(room);
+    }
+    const lineMarkers = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:loc_(rend|load)|active_map_id|active_level|map_index)(?:\*\*)?[ \t]*:[ \t]*/gim;
+    const markers = [...lineBody.matchAll(lineMarkers)];
+    const roomIds = new Set(out.rooms.map(room => room.id));
+    for (const [i, marker] of markers.entries()) {
+        if (!marker[1]) continue;
+        const block = lineBody.slice(marker.index + marker[0].length, markers[i + 1]?.index);
+        for (const body of block.split(/\r?\n(?=[ \t]*[-*][ \t]+(?:id|room_id)[ \t]*:)/i)) {
+            const room = parseRoom(body, marker[1].toLowerCase(), { lineBased: true, activeMap: index.active_map_id });
+            if (room && !roomIds.has(room.id)) {
+                out.rooms.push(room);
+                roomIds.add(room.id);
             }
         }
-        const rawElev = getField(rBlk, 'elev');
-        const elevNum = rawElev !== '' ? Number(rawElev) : 0;
-        rooms.push({
-            id,
-            kind,
-            map_id: getField(rBlk, 'map_id') || '∅',
-            name: getField(rBlk, 'name'),
-            dim: getField(rBlk, 'dim'),
-            bbox: getField(rBlk, 'bbox'),
-            anchor: getField(rBlk, 'anchor') || '∅',
-            features: getField(rBlk, 'features') || '∅',
-            adj: getField(rBlk, 'adj') || '∅',
-            grid: getField(rBlk, 'grid'),
-            occupants: getField(rBlk, 'occupants') || '∅',
-            exits: getField(rBlk, 'exits') || '∅',
-            style: getField(rBlk, 'style') || '',
-            elev: Number.isFinite(elevNum) ? elevNum : 0,
-            objects,
-        });
     }
-    out.rooms = rooms;
     return out;
 }
 
@@ -179,26 +266,102 @@ function parseEntityMem(raw) {
     return [...byName.entries()].map(([name, entries]) => ({ name, entries }));
 }
 
+const entityFields = ['fontColor', 'look', 'voice', 'persona', 'private'];
+const lineEntityKeys = 'name|hex[ \\t]*color|fontcolor|look|voice|persona|private';
+
+function parseLineEntities(raw) {
+    const entities = new Map();
+    const colorLabel = /(?:\*\*)?(?:hex[ \t]*color|fontcolor)(?:\*\*)?[ \t]*:[ \t]*/i;
+    const colorField = /#[0-9a-f]{6}(?![0-9a-f])|#[0-9a-f]{3}(?![0-9a-f])/i;
+    const fields = new RegExp(`^(?:\\*\\*)?(${lineEntityKeys})(?:\\*\\*)?[ \\t]*:[ \\t]*(.*)$`, 'i');
+    const names = /^(?:\p{L}[\p{L}\p{M}'’.-]{0,47})(?:[ \t]+\p{L}[\p{L}\p{M}'’.-]{0,47}){0,5}$/u;
+    let current;
+    let inRooms = false;
+
+    function select(label, splitCompact = false) {
+        const split = label.split(/\s*\/\s*/);
+        const compact = label.split(/(?<=\p{Ll})(?=\p{Lu})/u);
+        const items = splitCompact && compact.length > 1 && compact.every(name => /^\p{L}{3,}$/u.test(name)) ? compact : split;
+        if (items.some(name => !names.test(name) || isEmptySentinel(name))) return undefined;
+        const records = items.map(name => {
+            const key = name.toLowerCase();
+            if (!entities.has(key)) {
+                entities.set(key, { name, ...Object.fromEntries(entityFields.map(field => [field, ''])) });
+            }
+            return entities.get(key);
+        });
+        return records.length === 1 ? records[0] : undefined;
+    }
+
+    const lines = raw.split(/\r?\n/);
+    for (const [index, original] of lines.entries()) {
+        if (/^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?loc_(?:rend|load)(?:\*\*)?[ \t]*:/i.test(original)) {
+            inRooms = true;
+            current = undefined;
+        }
+        if (inRooms) {
+            if (!colorLabel.test(original)) continue;
+            inRooms = false;
+        }
+
+        const line = original.trim().replace(/^[-*][ \t]+/, '');
+        const separated = splitInlineFields(line, lineEntityKeys)
+            .replace(/(#[0-9a-f]{6}|#[0-9a-f]{3})(?=(?:look|voice|persona|private)[ \t]*:)/gi, '$1\n');
+        for (const part of separated.split('\n')) {
+            const segment = part.trim();
+            if (!segment) continue;
+            const field = fields.exec(segment);
+            if (field) {
+                const [, key, rawValue] = field;
+                const value = decodeXmlEntities(rawValue.trim().replace(/[|;/,][ \t]*$/, '').trim());
+                const label = key.toLowerCase();
+                if (label === 'name') current = select(value);
+                else if (current) {
+                    if (colorLabel.test(segment)) current.fontColor = colorField.exec(value)?.[0] ?? value;
+                    else current[label] = value;
+                }
+                continue;
+            }
+            const color = colorLabel.exec(segment);
+            if (color) {
+                const label = segment.slice(0, color.index).replace(/[|;/,][ \t]*$/, '').trim();
+                current = select(label);
+                if (current) current.fontColor = colorField.exec(segment.slice(color.index + color[0].length))?.[0] ?? '';
+            } else if (segment.includes('/') || /\p{Ll}\p{Lu}/u.test(segment) || separated.includes('\n') ||
+                fields.test(lines[index + 1]?.trim() ?? '') || lines.length === 1) {
+                current = select(segment.replace(/^\*\*|\*\*$/g, ''), true);
+            }
+        }
+    }
+    return [...entities.values()];
+}
+
 function parseEntityState(raw) {
     if (!raw) return [];
-    return getAllBlocks(raw, 'ent_col').map((blk) => {
-        const status = getField(blk, 'status');
-        const staged = /^true$/i.test(getField(blk, 'staged'));
-        const manual = /^true$/i.test(getField(blk, 'manual'));
-        const pinned = /^true$/i.test(getField(blk, 'pinned'));
-        return {
-            name: getField(blk, 'name'),
-            fontColor: getField(blk, 'fontColor'),
-            look: getField(blk, 'look'),
-            voice: getField(blk, 'voice'),
-            persona: getField(blk, 'persona'),
-            private: getField(blk, 'private'),
+    const entities = [];
+    const leftover = raw.replace(/<ent_col\b[^>]*>([\s\S]*?)<\/ent_col\s*>/gi, (_, block) => {
+        const name = getField(block, 'name');
+        if (isEmptySentinel(name)) {
+            entities.push(...parseLineEntities(block));
+            return '\n';
+        }
+        const status = getField(block, 'status');
+        const staged = /^true$/i.test(getField(block, 'staged'));
+        const manual = /^true$/i.test(getField(block, 'manual'));
+        const pinned = /^true$/i.test(getField(block, 'pinned'));
+        entities.push({
+            name,
+            ...Object.fromEntries(entityFields.map(key => [key, getStateField(block, key, key === 'fontColor' ? ['hex color'] : [])])),
             ...(status ? { status } : {}),
             ...(staged ? { preGameStaged: true } : {}),
             ...(manual ? { manual: true } : {}),
             ...(pinned ? { pinned: true } : {}),
-        };
-    }).filter((e) => !isEmptySentinel(e.name));
+        });
+        return '\n';
+    });
+    const explicit = new Set(entities.map(entity => entity.name.toLowerCase()));
+    entities.push(...parseLineEntities(leftover).filter(entity => !explicit.has(entity.name.toLowerCase())));
+    return entities;
 }
 
 function parseThoughts(raw) {
@@ -411,41 +574,57 @@ function parseHealth(raw) {
     });
 }
 
-/**
- * Parse a full <internal_states>...</internal_states> block from text.
- * Returns null if no <internal_states> block is present.
- */
-export function parseInternalStates(rawText) {
+const sectionParsers = {
+    onscreen: parseOnscreen,
+    offscreen_agendas: parseOffscreen,
+    entityMem: parseEntityMem,
+    thoughts: parseThoughts,
+    dam: parseDam,
+    pair: parsePair,
+    tracks: parseTracks,
+    arc: parseArc,
+    chekhov: parseChekhov,
+    inv: parseInv,
+    story_notes: parseStoryNotes,
+    notebook: parseNotebook,
+    custom_trackers: parseCustomTrackers,
+    health: parseHealth,
+    vent: parseVent,
+};
+
+/** Parse a wrapped snapshot, bare state sections, or a recognizable untagged state dump. */
+export function parseInternalStates(rawText, { partial = false } = {}) {
     if (typeof rawText !== 'string' || !rawText) return null;
-    const clean = normalizeBraille(rawText);
-    const match = clean.match(/<internal_states\b[^>]*>([\s\S]*?)<\/internal_states\s*>/i)
-        || clean.match(/<internal_states\b[^>]*>([\s\S]*)$/i);
-    if (!match) return null;
+    const normalized = normalizeBraille(rawText);
+    const ignored = findStateControlBlocks(normalized, name => /^(?:think|thinking|reasoning|(?:lpe|vexa)_(?:tail|receipt|choices)|updatevariable|pre|code|iframe)$/.test(name));
+    const clean = stripTextRanges(normalized, ignored);
+    const wrapper = /<internal_states(?=[\s>])[^<>]*>([\s\S]*?)(?:<\/internal_states\s*>|$)/i.exec(clean);
+    const body = wrapper?.[1] ?? clean;
+    const sections = getStateSections(body);
+    const leaked = ['world', 'locations', 'entity_state'].every(key => sections.has(key)) ? '' : getLeakedState(body);
+    if (!sections.size && !leaked) return null;
 
-    const body = match[1];
-    // Require at least world or entity_state or locations to call it a valid state block
-    if (!/<state:(world|locations|entity_state|onscreen)\b/i.test(body)) return null;
+    const state = partial ? {} : emptyState();
+    const world = parseWorld(sections.get('world') ?? leaked, partial);
+    if (!partial || Object.keys(world).length) state.world = world;
+    if (sections.has('locations') || /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:active_map_id|active_level|map_index|loc_rend|loc_load)(?:\*\*)?[ \t]*:/im.test(leaked)) {
+        state.locations = parseLocations(sections.get('locations') ?? leaked);
+    }
+    const entities = parseEntityState(sections.get('entity_state') ?? leaked);
+    if (sections.has('entity_state') || entities.length) state.entity_state = entities;
 
-    const state = emptyState();
-    state.world = parseWorld(getSectionRaw(body, 'world'));
-    state.onscreen = parseOnscreen(getSectionRaw(body, 'onscreen'));
-    state.offscreen_agendas = parseOffscreen(getSectionRaw(body, 'offscreen_agendas'));
-    state.locations = parseLocations(getSectionRaw(body, 'locations'));
-    state.entityMem = parseEntityMem(getSectionRaw(body, 'entityMem'));
-    state.entity_state = parseEntityState(getSectionRaw(body, 'entity_state'));
-    state.thoughts = parseThoughts(getSectionRaw(body, 'thoughts'));
-    state.dam = parseDam(getSectionRaw(body, 'dam'));
-    state.pair = parsePair(getSectionRaw(body, 'pair'));
-    state.tracks = parseTracks(getSectionRaw(body, 'tracks'));
-    state.arc = parseArc(getSectionRaw(body, 'arc'));
-    state.chekhov = parseChekhov(getSectionRaw(body, 'chekhov'));
-    state.inv = parseInv(getSectionRaw(body, 'inv'));
-    state.story_notes = parseStoryNotes(getSectionRaw(body, 'story_notes'));
-    state.notebook = parseNotebook(getSectionRaw(body, 'notebook'));
-    state.custom_trackers = parseCustomTrackers(getSectionRaw(body, 'custom_trackers'));
-    state.health = parseHealth(getSectionRaw(body, 'health'));
-    state.vent = parseVent(getSectionRaw(body, 'vent'));
-    return state;
+    for (const [key, parse] of Object.entries(sectionParsers)) {
+        const section = sections.get(key.toLowerCase());
+        if (section !== undefined) state[key] = parse(section);
+    }
+
+    if (isEmptySentinel(world.loc) || /^no location$/i.test(world.loc)) {
+        const room = state.locations?.rooms[0]?.name;
+        const id = state.locations?.map_index.active_map_id;
+        const location = !isEmptySentinel(room) ? room : !isEmptySentinel(id) ? humanizeId(id) : '';
+        if (location) state.world = { ...world, loc: location };
+    }
+    return partial && !Object.keys(state).length ? null : state;
 }
 
 /** Parse numeric salience from strings like "sal:8" or "8". */
@@ -542,7 +721,8 @@ export function serializeInternalStates(state, { scoped = false, recentText = ''
     const w = s.world || {};
     lines.push('<state:world>');
     lines.push(`  <ct>${encodeXmlText(w.ct ?? 0)}</ct>`);
-    for (const k of ['loc', 'time', 'date', 'weather', 'room', 'user_pos', 'entries', 'obstacles', 'audio', 'pacing']) {
+    for (const k of worldFields) {
+        if (k === 'day' && !w.day) continue;
         lines.push(`  <${k}>${encodeXmlText(w[k])}</${k}>`);
     }
     lines.push('</state:world>', '');

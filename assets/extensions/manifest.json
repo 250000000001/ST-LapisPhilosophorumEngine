@@ -1,12 +1,12 @@
 {
     "version": 1,
     "name": "LPE Companion Extensions",
-    "updatedAt": "2026-11-28",
+    "updatedAt": "2026-12-03",
     "extensions": [
         {
             "id": "st-lpe-temporary-npcs",
-            "name": "Temporary NPCs",
-            "version": "0.1.0",
+            "name": "LPE Temporary NPCs",
+            "version": "1.0.0",
             "summary": "Ephemeral filler NPCs with 3-turn decay, same-name refresh, despawn on move-on, and Promote to Named Cast.",
             "description": "Adds lightweight temporary background NPCs that decay after 3 turns, refresh when the same name reappears, despawn when the scene moves on, and can be promoted into the named cast.",
             "category": "characters",
@@ -18,12 +18,12 @@
         },
         {
             "id": "st-lpe-dynamic-memory",
-            "name": "Dynamic Memory",
-            "version": "0.1.0-preview",
-            "summary": "Preview companion for dynamic lorebook entries and fading memory in LPE.",
-            "description": "Lightweight preview/upcoming sub-extension for dynamic lorebook updates and fading-memory behavior. Treat availability and feature scope as preview until the companion repository documents a stable release.",
+            "name": "LPE Dynamic Memory",
+            "version": "1.0.0",
+            "summary": "Companion for dynamic lorebook entries and fading memory in LPE.",
+            "description": "Adds dynamic lorebook updates and fading-memory behavior to LPE.",
             "category": "memory",
-            "tags": ["memory", "lorebook", "fading", "preview"],
+            "tags": ["memory", "lorebook", "fading"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-Dynamic-Memory",
             "homepage": "https://github.com/250000000001/ST-LPE-Dynamic-Memory",
             "author": "250000000001",
@@ -65,6 +65,32 @@
             "tags": ["rpg", "inventory", "progression", "conditions", "panel"],
             "repoUrl": "https://github.com/250000000001/ST-LPE-RPG",
             "homepage": "https://github.com/250000000001/ST-LPE-RPG",
+            "author": "250000000001",
+            "license": "See repository"
+        },
+        {
+            "id": "st-lpe-music-player",
+            "name": "LPE Music Player",
+            "version": "0.1.0",
+            "summary": "YouTube IFrame playback with Open-on-YouTube fallback, local audio queue, a floating button, and creator-curated playlists.",
+            "description": "Play embedded YouTube or local audio from a floating action button, with playlist curation for creators and a direct YouTube fallback.",
+            "category": "audio",
+            "tags": ["music", "youtube", "audio", "playlists"],
+            "repoUrl": "https://github.com/250000000001/ST-LPE-Music-Player",
+            "homepage": "https://github.com/250000000001/ST-LPE-Music-Player",
+            "author": "250000000001",
+            "license": "See repository"
+        },
+        {
+            "id": "st-lpe-image-transcribe",
+            "name": "LPE Image Transcribe",
+            "version": "1.0.0",
+            "summary": "Adaptive WebP/JPEG/PNG text-to-image transcription with an EN/ZH UI, LPE Control Center integration, a standalone floating button, and Clerk/memory bypass.",
+            "description": "Turn chat text into an image with adaptive format selection. Launch from LPE Control Center or the standalone floating action button without involving Clerk or memory.",
+            "category": "authoring",
+            "tags": ["transcription", "image", "webp", "bilingual"],
+            "repoUrl": "https://github.com/250000000001/ST-LPE-Image-Transcribe",
+            "homepage": "https://github.com/250000000001/ST-LPE-Image-Transcribe",
             "author": "250000000001",
             "license": "See repository"
         }

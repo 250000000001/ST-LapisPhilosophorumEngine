@@ -101,6 +101,9 @@ export function syncSettingsUI(s) {
     $('#lpe_retry_use_modal').prop('checked', r.useModalPopup !== false);
     $('#lpe_retry_custom_patterns').val(r.customPatterns || '');
 
+    $('#lpe_v2_runtime_enabled').prop('checked', s.v2RuntimeEnabled !== false);
+    $('#lpe_v2_enable_mvu').prop('checked', s.v2EnableMvu === true);
+    $('#lpe_legacy_ejs_opt_in').prop('checked', s.legacyEjsOptIn === true);
     $('#lpe_ejs_enabled').prop('checked', s.ejsEnabled !== false);
     $('#lpe_ejs_options_box').toggle(s.ejsEnabled !== false);
     $('#lpe_ejs_eval_wi').prop('checked', s.ejsEvalWorldInfo !== false);
@@ -397,6 +400,18 @@ export function injectSettingsUI({
 
                     <hr class="lpe-sep" />
                     <div class="lpe-sec-title"><i class="fa-solid fa-code"></i> Card Runtime (EJS &amp; Sandboxed Renderer)</div>
+                    <label class="checkbox_label" for="lpe_v2_runtime_enabled">
+                        <input id="lpe_v2_runtime_enabled" type="checkbox" />
+                        <span>Use LPE v2 runtime</span>
+                    </label>
+                    <label class="checkbox_label" for="lpe_v2_enable_mvu">
+                        <input id="lpe_v2_enable_mvu" type="checkbox" />
+                        <span>Accept MVU card variable updates in v2</span>
+                    </label>
+                    <label class="checkbox_label" for="lpe_legacy_ejs_opt_in">
+                        <input id="lpe_legacy_ejs_opt_in" type="checkbox" />
+                        <span>Allow deprecated Legacy EJS in v2. Card code runs in the SillyTavern page. Enable only for trusted cards.</span>
+                    </label>
                     <label class="checkbox_label" for="lpe_ejs_enabled">
                         <input id="lpe_ejs_enabled" type="checkbox" />
                         <span>Enable clean-room scoped EJS &amp; macros in World Info / prompts</span>
@@ -678,6 +693,18 @@ export function injectSettingsUI({
         $('#lpe_renderer_options_box').toggle($('#lpe_renderer_enabled').prop('checked'));
     };
     syncRuntimeVisibility();
+
+    for (const [id, key] of [
+        ['#lpe_v2_runtime_enabled', 'v2RuntimeEnabled'],
+        ['#lpe_v2_enable_mvu', 'v2EnableMvu'],
+        ['#lpe_legacy_ejs_opt_in', 'legacyEjsOptIn'],
+    ]) {
+        $(id).on('change', function () {
+            getSettings()[key] = Boolean($(this).prop('checked'));
+            saveSettings();
+            onSettingsChanged?.();
+        });
+    }
 
     $('#lpe_ejs_enabled').on('change', function () { getSettings().ejsEnabled = Boolean($(this).prop('checked')); syncRuntimeVisibility(); saveSettings(); onSettingsChanged?.(); });
     $('#lpe_ejs_eval_wi').on('change', function () { getSettings().ejsEvalWorldInfo = Boolean($(this).prop('checked')); saveSettings(); onSettingsChanged?.(); });

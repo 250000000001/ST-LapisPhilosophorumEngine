@@ -376,6 +376,15 @@ export function createLpeAppPopup({
     let apiKeyVisible = false;
     let fabDragBound = false;
     let railDrawerRestoredOnce = false;
+    let panelOpenHandlerBound = null;
+    const railExtensions = new Map();
+    const registeredPanels = new Map();
+    const companionTabs = new Map();
+    let activeCompanionCleanup = null;
+    let renderSeq = 0;
+    let panelZCounter = 2147482980;
+    const PANEL_Z_MIN = 2147482950;
+    const PANEL_Z_MAX = 2147483050;
     let presetSyncBusy = false;
     let presetSyncStatus = { tone: 'idle', text: 'Preset sync ready.' };
     let fallbackLibMgr = null;
@@ -574,17 +583,174 @@ export function createLpeAppPopup({
         return RAIL_TABS.find((t) => t.id === railTabId) || RAIL_TABS[0];
     }
 
+    function cleanupActiveCompanionTab() {
+        if (typeof activeCompanionCleanup === 'function') {
+            try { activeCompanionCleanup(); } catch { /* companion cleanup error */ }
+            activeCompanionCleanup = null;
+        }
+    }
+
+    function getCompanionTabsSorted() {
+        return [...companionTabs.values()].sort((a, b) => (a.order - b.order) || a.id.localeCompare(b.id));
+    }
+
+    function getAllAppTabs() {
+        return [...APP_TABS, ...getCompanionTabsSorted().map((t) => ({
+            id: t.id,
+            group: t.group || 'companion',
+            title: t.title || t.label || t.id,
+            sub: t.sub || '',
+            icon: t.icon || 'fa-puzzle-piece',
+            companion: true,
+        }))];
+    }
+
+    function getRailSubTabs(railTabId = railState.activeRailTab) {
+        const def = getRailTabDef(railTabId);
+        const extras = getCompanionTabsSorted()
+            .filter((t) => (t.railTab || 'narrative') === def.id)
+            .map((t) => ({ id: t.id, label: t.railLabel || t.title || t.label || t.id }));
+        if (!extras.length) return def.subTabs;
+        const merged = [...def.subTabs];
+        for (const ex of extras) {
+            if (!merged.some((s) => s.id === ex.id)) merged.push(ex);
+        }
+        return merged;
+    }
+
+    function bringPanelToFront(id) {
+        const key = String(id || '').trim();
+        if (!key) return null;
+        if (panelZCounter >= PANEL_Z_MAX) {
+            const ordered = [...registeredPanels.entries()]
+                .filter(([pid]) => pid !== key)
+                .map(([pid, entry]) => {
+                    const el = typeof entry?.getElement === 'function' ? entry.getElement() : entry?.element;
+                    const z = Number.parseInt(el?.style?.zIndex || '0', 10) || PANEL_Z_MIN;
+                    return { el, z };
+                })
+                .filter((item) => item.el?.style)
+                .sort((a, b) => a.z - b.z);
+            let nextZ = PANEL_Z_MIN;
+            for (const item of ordered) {
+                item.el.style.zIndex = String(nextZ);
+                nextZ += 1;
+            }
+            panelZCounter = nextZ;
+        } else {
+            panelZCounter += 1;
+        }
+        const entry = registeredPanels.get(key);
+        const el = typeof entry?.getElement === 'function' ? entry.getElement() : entry?.element;
+        if (el?.style) el.style.zIndex = String(panelZCounter);
+        return panelZCounter;
+    }
+
+    function notifyPanelOpened(id) {
+        const key = String(id || '').trim();
+        if (!key) return;
+        for (const [otherId, entry] of registeredPanels) {
+            if (otherId === key) continue;
+            try { entry?.close?.(); } catch { /* ignore companion close error */ }
+        }
+        if (key !== 'lpe-drawer' && key !== 'lpe-control-center' && isDrawerOpen()) {
+            closeDrawer({ persist: false });
+        }
+        if (key !== 'lpe-control-center' && isOpen()) {
+            close();
+        }
+        if (key !== 'lpe-drawer' && key !== 'lpe-control-center') {
+            bringPanelToFront(key);
+        }
+        try {
+            window.dispatchEvent?.(new CustomEvent('lpe:panel-open', { detail: { id: key } }));
+        } catch { /* ignore */ }
+    }
+
+    function registerPanel(spec) {
+        if (!spec || typeof spec !== 'object') return false;
+        const id = String(spec.id || '').trim();
+        if (!id) return false;
+        registeredPanels.set(id, {
+            id,
+            close: typeof spec.close === 'function' ? spec.close : () => {},
+            getElement: typeof spec.getElement === 'function' ? spec.getElement : null,
+            element: spec.element || null,
+        });
+        return true;
+    }
+
+    function unregisterPanel(id) {
+        const key = String(id || '').trim();
+        if (!key) return false;
+        return registeredPanels.delete(key);
+    }
+
+    function registerControlCenterTab(spec) {
+        if (!spec || typeof spec !== 'object') return false;
+        const id = String(spec.id || '').trim();
+        if (!id || APP_TABS.some((t) => t.id === id)) return false;
+        if (typeof spec.render !== 'function') return false;
+        const rawGroup = String(spec.group || 'companion');
+        const group = (APP_DOCK_GROUPS.some((g) => g.id === rawGroup) || rawGroup === 'companion') ? rawGroup : 'companion';
+        const rawRail = String(spec.railTab || 'narrative');
+        const railTab = RAIL_TABS.some((t) => t.id === rawRail) ? rawRail : 'narrative';
+        companionTabs.set(id, {
+            id,
+            label: String(spec.label || spec.title || id),
+            title: String(spec.title || spec.label || id),
+            sub: String(spec.sub || spec.subtitle || ''),
+            icon: String(spec.icon || 'fa-puzzle-piece'),
+            railTab,
+            railLabel: String(spec.railLabel || spec.label || spec.title || id),
+            group,
+            order: Number.isFinite(Number(spec.order)) ? Number(spec.order) : 50,
+            render: spec.render,
+            onUnmount: typeof spec.onUnmount === 'function' ? spec.onUnmount : null,
+        });
+        if ($('#lpe_app_dock').length) $('#lpe_app_dock').html(buildDockHtml());
+        if ($('#lpe_drawer').length) buildDrawerHeaderMeta();
+        if (isAnyUiOpen() && activeTab === id) renderActiveTab({ resetScroll: false });
+        return true;
+    }
+
+    function unregisterControlCenterTab(id) {
+        const key = String(id || '').trim();
+        if (!key || !companionTabs.has(key)) return false;
+        if (activeTab === key) {
+            cleanupActiveCompanionTab();
+            activeTab = 'overview';
+        }
+        companionTabs.delete(key);
+        if ($('#lpe_app_dock').length) $('#lpe_app_dock').html(buildDockHtml());
+        if ($('#lpe_drawer').length) buildDrawerHeaderMeta();
+        if (isAnyUiOpen()) renderActiveTab({ resetScroll: true });
+        return true;
+    }
+
+    function openControlCenter(tabOrOpts = null, subOpts = {}) {
+        if (typeof tabOrOpts === 'string') {
+            return open({ ...(subOpts || {}), tab: tabOrOpts });
+        }
+        return open(tabOrOpts || {});
+    }
+
     function resolveRailSubAppTab(railTabId = railState.activeRailTab) {
         const def = getRailTabDef(railTabId);
+        const subTabsList = getRailSubTabs(def.id);
         const savedSub = railState.drawerSubTabs?.[def.id];
-        if (savedSub && def.subTabs.some((s) => s.id === savedSub)) return savedSub;
-        return def.subTabs[0]?.id || 'overview';
+        if (savedSub && subTabsList.some((s) => s.id === savedSub)) return savedSub;
+        return subTabsList[0]?.id || 'overview';
     }
 
     function findRailTabForAppTab(appTabId) {
+        const currentRailId = railState.activeRailTab;
+        if (currentRailId && getRailSubTabs(currentRailId).some((s) => s.id === appTabId)) {
+            return currentRailId;
+        }
         const exact = RAIL_TABS.find((r) => r.id === appTabId);
         if (exact) return exact.id;
-        const parent = RAIL_TABS.find((r) => r.subTabs.some((s) => s.id === appTabId));
+        const parent = RAIL_TABS.find((r) => getRailSubTabs(r.id).some((s) => s.id === appTabId));
         return parent ? parent.id : 'overview';
     }
 
@@ -864,6 +1030,7 @@ export function createLpeAppPopup({
                 <i class="fa-solid fa-grip-lines" aria-hidden="true"></i>
             </button>
             <nav class="lpe-rail-nav" aria-label="LPE Quick Rail Navigation">${itemsHtml}</nav>
+            <div id="lpe_rail_ext_divider" class="lpe-rail-ext-divider" hidden></div><div id="lpe_rail_ext_slot" class="lpe-rail-ext-slot" role="group" aria-label="Companion Extensions"></div>
             <div class="lpe-rail-spacer"></div>
             <div class="lpe-rail-footer">
                 <span id="lpe_rail_status_dot" class="lpe-rail-status-dot" title="Engine idle"></span>
@@ -877,13 +1044,67 @@ export function createLpeAppPopup({
         `;
     }
 
+    function syncRailExtensions() {
+        const $slot = $('#lpe_rail_ext_slot');
+        if (!$slot.length) return;
+        const $bar = $('#lpe_drawer_ext_bar');
+        const focused = document.activeElement;
+        const focusedParent = focused?.parentElement;
+        const focusedId = focused?.getAttribute?.('data-rail-ext-id');
+        const actions = [...railExtensions.values()].sort((a, b) => a.order - b.order);
+        const html = actions.map(({ id, title, icon, glyph, isActive }) => {
+            let active = false;
+            try {
+                active = Boolean(isActive?.());
+            } catch (error) {
+                console.warn('[LPE] Could not read rail action state:', id, error);
+            }
+            const pressed = isActive ? ` aria-pressed="${active}"` : '';
+            const iconHtml = glyph
+                ? `<span class="lpe-rail-glyph" aria-hidden="true">${esc(glyph)}</span>`
+                : `<i class="fa-solid ${esc(icon)}" aria-hidden="true"></i>`;
+            return `<button type="button" class="lpe-rail-item lpe-rail-ext-item${active ? ' active' : ''}" data-rail-ext-id="${esc(id)}" title="${esc(title)}" aria-label="${esc(title)}"${pressed}>
+                ${iconHtml}<span class="lpe-rail-tip" aria-hidden="true">${esc(title)}</span>
+            </button>`;
+        }).join('');
+        const empty = actions.length === 0;
+        $slot.html(html);
+        $('#lpe_rail_ext_divider').prop('hidden', empty);
+        $bar.html(html).prop('hidden', empty);
+        $('body').css('--lpe-rail-ext-height', empty ? '' : `${actions.length * 40 + 5}px`);
+        if (focusedId && (focusedParent === $slot[0] || focusedParent === $bar[0])) {
+            [...focusedParent.children].find(button => button.getAttribute('data-rail-ext-id') === focusedId)
+                ?.focus({ preventScroll: true });
+        }
+    }
+
+    function registerRailAction({ id, title = id, icon = 'fa-puzzle-piece', glyph, order = 50, onClick, isActive } = {}) {
+        if (typeof id !== 'string' || !id.trim() || typeof onClick !== 'function') return false;
+        railExtensions.set(id, { id, title, icon, glyph, order: Number.isFinite(order) ? order : 50,
+            onClick, isActive: typeof isActive === 'function' ? isActive : undefined });
+        syncRailExtensions();
+        return true;
+    }
+
+    function unregisterRailAction(id) {
+        const removed = railExtensions.delete(id);
+        syncRailExtensions();
+        return removed;
+    }
+
+    function onRailActionClick(event) {
+        const action = railExtensions.get(event.currentTarget.getAttribute('data-rail-ext-id'));
+        return action?.onClick(event);
+    }
+
     function buildDrawerHeaderMeta() {
         const def = getRailTabDef(railState.activeRailTab);
         $('#lpe_drawer_title').text(def.title);
         const $subWrap = $('#lpe_drawer_subpills');
-        if (def.subTabs.length > 1) {
+        const subTabsList = getRailSubTabs(def.id);
+        if (subTabsList.length > 1) {
             const curSub = resolveRailSubAppTab(def.id);
-            $subWrap.html(def.subTabs.map((s) => `
+            $subWrap.html(subTabsList.map((s) => `
                 <button type="button" class="lpe-drawer-subpill ${s.id === curSub ? 'active' : ''}" data-drawer-sub="${esc(s.id)}">${esc(s.label)}</button>
             `).join('')).show();
         } else {
@@ -911,10 +1132,12 @@ export function createLpeAppPopup({
         if (persist) saveRailState();
 
         if (isOpen()) {
+            cleanupActiveCompanionTab();
             disposeWebgl();
             $('#lpe_app_stage').off('click change input').empty();
-            $('#lpe_app_overlay').hide();
+            $('#lpe_app_overlay').css('display', 'none').hide();
         }
+        notifyPanelOpened('lpe-drawer');
 
         buildDrawerHeaderMeta();
         $('#lpe_drawer').addClass('is-open').attr('aria-hidden', 'false');
@@ -925,6 +1148,7 @@ export function createLpeAppPopup({
     function closeDrawer({ persist = true } = {}) {
         const $dr = $('#lpe_drawer');
         if (!$dr.length) return;
+        cleanupActiveCompanionTab();
         disposeWebgl();
         $dr.removeClass('is-open').attr('aria-hidden', 'true');
         $('#lpe_drawer_stage').off('click change input').empty();
@@ -966,8 +1190,10 @@ export function createLpeAppPopup({
     }
 
     function buildDockHtml() {
-        const topItems = APP_TABS.filter((t) => !t.group && !t.bottom);
-        const bottomItems = APP_TABS.filter((t) => t.bottom);
+        const allTabs = getAllAppTabs();
+        const topItems = allTabs.filter((t) => !t.group && !t.bottom);
+        const bottomItems = allTabs.filter((t) => t.bottom);
+        const companions = allTabs.filter((t) => t.group === 'companion' && !t.bottom);
         const dockItem = (t) => `
             <button type="button" class="lpe-dock-item ${t.id === activeTab ? 'active' : ''}" data-tab="${esc(t.id)}" title="${esc(t.title)}">
                 <i class="fa-solid ${esc(t.icon)}"></i>
@@ -978,9 +1204,13 @@ export function createLpeAppPopup({
         const parts = [...topItems.map(dockItem)];
         for (const g of APP_DOCK_GROUPS) {
             parts.push(`<div class="lpe-dock-label"><span>${esc(g.title)}</span></div>`);
-            for (const t of APP_TABS) {
+            for (const t of allTabs) {
                 if (t.group === g.id) parts.push(dockItem(t));
             }
+        }
+        if (companions.length) {
+            parts.push('<div class="lpe-dock-label"><span>Companions</span></div>');
+            for (const t of companions) parts.push(dockItem(t));
         }
         parts.push('<div class="lpe-dock-spacer"></div>');
         parts.push('<div class="lpe-dock-label lpe-dock-label-util"><span>Utilities</span></div>');
@@ -1032,6 +1262,7 @@ export function createLpeAppPopup({
                         </div>
                     </header>
                     <div id="lpe_drawer_mobile_tabs" class="lpe-drawer-mobile-tabs" aria-label="Mobile Rail Tabs"></div>
+                    <div id="lpe_drawer_ext_bar" role="group" aria-label="Companion Extensions" hidden></div>
                     <div id="lpe_drawer_subpills" class="lpe-drawer-subpills" style="display:none;"></div>
                     <div id="lpe_drawer_stage" class="lpe-drawer-stage"></div>
                 </section>
@@ -1065,6 +1296,9 @@ export function createLpeAppPopup({
                                         </button>
                                         <button type="button" id="lpe_app_reread" class="lpe-app-btn secondary" title="Re-run LPE Clerk on latest AI reply">
                                             <i class="fa-solid fa-rotate"></i> <span>Re-read</span>
+                                        </button>
+                                        <button type="button" id="lpe_app_to_drawer" class="lpe-app-btn secondary" title="Dock Control Center back to Side Drawer">
+                                            <i class="fa-solid fa-table-columns"></i> <span>Drawer</span>
                                         </button>
                                         <button type="button" id="lpe_app_close" class="lpe-app-btn primary" title="Save &amp; Close">
                                             <i class="fa-solid fa-floppy-disk"></i> <span>Save &amp; Close</span>
@@ -1103,15 +1337,18 @@ export function createLpeAppPopup({
         $rail.on('click.lpeRail', '#lpe_rail_collapse_btn', () => {
             setRailCollapsed(true);
         });
-        $rail.on('click.lpeRail', '.lpe-rail-item', function () {
+        $rail.on('click.lpeRail', '[data-rail-tab]', function () {
             const tabId = String($(this).data('rail-tab') || 'overview');
             toggleDrawer(tabId);
         });
+        $rail.on('click.lpeRail', '[data-rail-ext-id]', onRailActionClick);
         $rail.on('click.lpeRail', '#lpe_rail_modal_btn', () => {
-            open({ tab: resolveRailSubAppTab(railState.activeRailTab) });
+            const targetTab = isDrawerOpen() ? activeTab : resolveRailSubAppTab(railState.activeRailTab);
+            open({ tab: targetTab });
         });
 
         $drawer.off('.lpeDrawer');
+        $drawer.on('click.lpeDrawer', '[data-rail-ext-id]', onRailActionClick);
         $drawer.on('change.lpeDrawer', '#lpe_drawer_font_sel', function (e) {
             const rawVal = e?.target?.value ?? ($(this).length && typeof $(this).val === 'function' ? $(this).val() : $('#lpe_drawer_font_sel').val());
             getSettings().readingFont = resolveLpeFont(rawVal).id;
@@ -1148,6 +1385,17 @@ export function createLpeAppPopup({
             if (e.target === $overlay[0]) close();
         });
         $overlay.on('click.lpeApp', '#lpe_app_close', () => close());
+        $overlay.on('click.lpeApp', '#lpe_app_to_drawer', () => {
+            const targetTab = activeTab || 'overview';
+            const targetRail = findRailTabForAppTab(targetTab);
+            railState.activeRailTab = targetRail;
+            const railSubs = getRailSubTabs(targetRail);
+            if (railSubs.some((s) => s.id === targetTab)) {
+                railState.drawerSubTabs[targetRail] = targetTab;
+            }
+            close();
+            openDrawer(targetRail);
+        });
         $overlay.on('click.lpeApp', '#lpe_app_power', () => {
             const s = getSettings();
             s.enabled = !s.enabled;
@@ -1187,6 +1435,21 @@ export function createLpeAppPopup({
                 openDrawer(railState.activeRailTab, { persist: false });
             }
         }
+        syncRailExtensions();
+        if (!panelOpenHandlerBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            panelOpenHandlerBound = (event) => {
+                const openedId = String(event?.detail?.id || '').trim();
+                if (!openedId) return;
+                if (openedId !== 'lpe-drawer' && openedId !== 'lpe-control-center' && isDrawerOpen()) {
+                    closeDrawer({ persist: false });
+                }
+                if (openedId !== 'lpe-control-center' && isOpen()) {
+                    close();
+                }
+            };
+            window.addEventListener('lpe:panel-open', panelOpenHandlerBound);
+        }
+        window.dispatchEvent?.(new CustomEvent('lpe:rail-ready'));
     }
 
     function updateDockActive() {
@@ -1257,7 +1520,7 @@ export function createLpeAppPopup({
             $rail.prop('hidden', !railVisible);
             $rail.toggleClass('is-off', !s.enabled);
             $rail.toggleClass('is-busy', Boolean(ws.busy));
-            $rail.find('.lpe-rail-item').each(function () {
+            $rail.find('[data-rail-tab]').each(function () {
                 const tid = String($(this).data('rail-tab') || '');
                 $(this).toggleClass('active', tid === railState.activeRailTab && drawerOpen);
             });
@@ -1325,7 +1588,9 @@ export function createLpeAppPopup({
             mount({ restoreDrawer: false });
         }
         closeDrawer({ persist: false });
-        if (tab && APP_TABS.some((t) => t.id === tab)) {
+        notifyPanelOpened('lpe-control-center');
+        const allTabs = getAllAppTabs();
+        if (tab && allTabs.some((t) => t.id === tab)) {
             activeTab = tab;
             railState.activeRailTab = findRailTabForAppTab(tab);
         }
@@ -1362,9 +1627,10 @@ export function createLpeAppPopup({
     }
 
     function close() {
+        cleanupActiveCompanionTab();
         disposeWebgl();
         $('#lpe_app_stage').off('click change input').empty();
-        $('#lpe_app_overlay').hide();
+        $('#lpe_app_overlay').css('display', 'none').hide();
         saveSettings?.();
         syncChrome();
     }
@@ -1392,7 +1658,7 @@ export function createLpeAppPopup({
     }
 
     function tabMeta(id) {
-        return APP_TABS.find((t) => t.id === id) || APP_TABS[0];
+        return getAllAppTabs().find((t) => t.id === id) || APP_TABS[0];
     }
 
     function renderOverviewTab($stage, state, settings, ws) {
@@ -4385,6 +4651,17 @@ export function createLpeAppPopup({
     function renderModelLibraryTab($stage, refreshInstalled) {
         const meta = tabMeta('models');
         const mgr = libMgr();
+        const emgr = extMgr();
+        if (!mgr || !emgr) {
+            $stage.html(`
+                ${renderPageHeader({ ...meta, badgeHtml: '' })}
+                <div class="lpe-empty-card lpe-error-card">
+                    <i class="fa-solid fa-cubes"></i>
+                    <div><strong>3D &amp; Extensions Library unavailable</strong><p class="lpe-muted">Library manager did not initialize in this context.</p></div>
+                </div>
+            `);
+            return;
+        }
         const cfg = mgr.getConfig();
         const effCol = mgr.getEffectiveCollection();
         const allCatalog = mgr.getCatalog({ collectionFilter: 'all', statusFilter: 'all' });
@@ -4393,13 +4670,12 @@ export function createLpeAppPopup({
             statusFilter: modelLibraryUi.statusFilter,
             searchQuery: modelLibraryUi.searchQuery,
         });
-        const emgr = extMgr();
         if (modelLibraryUi.mode !== '3d' && (refreshInstalled || !extensionLibraryUi.checkedInstalled)) {
             extensionLibraryUi.checkedInstalled = true;
             emgr.refreshInstalled().catch(error => {
                 extensionLibraryUi.statusError = error.message;
             }).finally(() => {
-                if (activeTab === 'models' && isAnyUiOpen()) renderActiveTab();
+                if (typeof $ === 'function' && activeTab === 'models' && isAnyUiOpen()) renderActiveTab();
             });
         }
         const extCfg = emgr.getConfig();
@@ -5059,51 +5335,115 @@ export function createLpeAppPopup({
         const settings = getSettings();
         const ws = getWorkerStatus?.() || { busy: false };
 
+        cleanupActiveCompanionTab();
         $stage.off('click change input');
         if (activeTab !== 'atlas') disposeWebgl();
+        const myRenderSeq = ++renderSeq;
 
-        switch (activeTab) {
-            case 'overview':
-                renderOverviewTab($stage, state, settings, ws);
-                break;
-            case 'atlas':
-                renderAtlasPopupTab($stage, state, settings);
-                break;
-            case 'health':
-                renderHealthPopupTab($stage, state, settings);
-                break;
-            case 'cast':
-                renderCastTab($stage, state);
-                break;
-            case 'relations':
-                renderRelationsTab($stage, state);
-                break;
-            case 'narrative':
-                renderNarrativeTab($stage, state);
-                break;
-            case 'trackers':
-                renderCustomTrackersTab($stage, state, settings);
-                break;
-            case 'worker':
-                renderWorkerTab($stage, settings);
-                break;
-            case 'retry':
-                renderRetryTab($stage, settings);
-                break;
-            case 'runtime':
-                renderRuntimeTab($stage, state, settings);
-                break;
-            case 'appearance':
-                renderAppearanceTab($stage, settings);
-                break;
-            case 'models':
-                renderModelLibraryTab($stage, resetScroll);
-                break;
-            case 'tools':
-                renderToolsTab($stage, state, settings);
-                break;
-            default:
-                renderOverviewTab($stage, state, settings, ws);
+        try {
+            if (companionTabs.has(activeTab)) {
+                const tabDef = companionTabs.get(activeTab);
+                const meta = tabMeta(tabDef.id);
+                const stageDom = $stage[0];
+                let shell = null;
+                if (stageDom && typeof stageDom.appendChild === 'function' && typeof document?.createElement === 'function') {
+                    shell = document.createElement('div');
+                    shell.className = 'lpe-cc-companion-shell';
+                    shell.dataset.lpeCompanionTab = tabDef.id;
+                    $stage.empty();
+                    const hdr = document.createElement('div');
+                    hdr.innerHTML = renderPageHeader({ ...meta, badgeHtml: '' });
+                    while (hdr.firstChild) stageDom.appendChild(hdr.firstChild);
+                    stageDom.appendChild(shell);
+                } else {
+                    $stage.html(`${renderPageHeader({ ...meta, badgeHtml: '' })}<div class="lpe-cc-companion-shell" data-lpe-companion-tab="${esc(tabDef.id)}"></div>`);
+                    shell = $stage.find('.lpe-cc-companion-shell')[0] || stageDom || null;
+                }
+                let syncClosed = false;
+                if (typeof tabDef.onUnmount === 'function') activeCompanionCleanup = tabDef.onUnmount;
+                const maybeCleanup = tabDef.render({
+                    container: shell,
+                    $stage,
+                    mode: isOpen() ? 'overlay' : 'drawer',
+                    activeTab: tabDef.id,
+                    close: () => {
+                        syncClosed = true;
+                        if (isOpen()) close();
+                        else closeDrawer();
+                    },
+                });
+                const resolvedCleanup = typeof maybeCleanup === 'function'
+                    ? maybeCleanup
+                    : (maybeCleanup && typeof maybeCleanup.unmount === 'function'
+                        ? () => maybeCleanup.unmount()
+                        : (typeof tabDef.onUnmount === 'function' ? tabDef.onUnmount : null));
+                if (syncClosed || myRenderSeq !== renderSeq || !isAnyUiOpen()) {
+                    try { resolvedCleanup?.(); } catch { /* ignore */ }
+                    if (resolvedCleanup === activeCompanionCleanup) activeCompanionCleanup = null;
+                } else {
+                    activeCompanionCleanup = resolvedCleanup;
+                }
+            } else {
+                switch (activeTab) {
+                    case 'overview':
+                        renderOverviewTab($stage, state, settings, ws);
+                        break;
+                    case 'atlas':
+                        renderAtlasPopupTab($stage, state, settings);
+                        break;
+                    case 'health':
+                        renderHealthPopupTab($stage, state, settings);
+                        break;
+                    case 'cast':
+                        renderCastTab($stage, state);
+                        break;
+                    case 'relations':
+                        renderRelationsTab($stage, state);
+                        break;
+                    case 'narrative':
+                        renderNarrativeTab($stage, state);
+                        break;
+                    case 'trackers':
+                        renderCustomTrackersTab($stage, state, settings);
+                        break;
+                    case 'worker':
+                        renderWorkerTab($stage, settings);
+                        break;
+                    case 'retry':
+                        renderRetryTab($stage, settings);
+                        break;
+                    case 'runtime':
+                        renderRuntimeTab($stage, state, settings);
+                        break;
+                    case 'appearance':
+                        renderAppearanceTab($stage, settings);
+                        break;
+                    case 'models':
+                        renderModelLibraryTab($stage, resetScroll);
+                        break;
+                    case 'tools':
+                        renderToolsTab($stage, state, settings);
+                        break;
+                    default:
+                        renderOverviewTab($stage, state, settings, ws);
+                }
+            }
+        } catch (err) {
+            cleanupActiveCompanionTab();
+            console.error(`[LPE] Tab "${activeTab}" render error:`, err);
+            $stage.html(`
+                <div class="lpe-empty-card lpe-error-card">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <div>
+                        <strong>Unable to render tab (${esc(activeTab)})</strong>
+                        <p class="lpe-muted">${esc(err?.message || String(err || 'Unknown error'))}</p>
+                        <button type="button" class="lpe-app-btn secondary lpe-btn-sm" id="lpe_pop_retry_tab">
+                            <i class="fa-solid fa-rotate-right"></i> Retry
+                        </button>
+                    </div>
+                </div>
+            `);
+            $stage.on('click', '#lpe_pop_retry_tab', () => renderActiveTab({ resetScroll: true }));
         }
 
         $stage.on('click', '#lpe_pop_go_live', () => {
@@ -5127,8 +5467,28 @@ export function createLpeAppPopup({
         isDrawerOpen,
         refresh,
         syncChrome,
+        registerRailAction,
+        unregisterRailAction,
+        syncRailExtensions,
+        registerPanel,
+        unregisterPanel,
+        notifyPanelOpened,
+        bringPanelToFront,
+        registerControlCenterTab,
+        unregisterControlCenterTab,
+        openControlCenter,
         updatePreset: runPresetSync,
         getPresetSyncStatus: () => ({ ...presetSyncStatus, busy: presetSyncBusy }),
+        dispose() {
+            cleanupActiveCompanionTab();
+            disposeWebgl();
+            if (panelOpenHandlerBound && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+                window.removeEventListener('lpe:panel-open', panelOpenHandlerBound);
+            }
+            panelOpenHandlerBound = null;
+            companionTabs.clear();
+            registeredPanels.clear();
+        },
     };
 }
 

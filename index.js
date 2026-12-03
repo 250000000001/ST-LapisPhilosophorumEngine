@@ -21,8 +21,10 @@ import {
     emptyState,
     cloneState,
 } from './src/schema.js';
+import { installV2 } from './src/v2/sillyTavern.js';
+import { createCutoverController, createCutoverStoreView, createCutoverWidgetHost, shouldRunLegacyEjs, clerkStoryCommands, storyProjection } from './src/v2/cutover.js';
 import { parseInternalStates, serializeInternalStates } from './src/parser.js';
-import { parseWorkerDelta, approveTrackerProposal, dismissTrackerProposal } from './src/reducer.js';
+import { parseWorkerDelta, applyDelta, approveTrackerProposal, dismissTrackerProposal } from './src/reducer.js';
 import {
     createLpeStateStore,
     migrateLegacyExtensionSettings,
@@ -40,7 +42,18 @@ import {
     tryParseInitVarsFromEntries,
 } from './src/ejsEngine.js';
 import { createCardBridgeHost } from './src/cardBridge.js';
-import { installHljsGuard, uninstallHljsGuard, createCardRenderer, shouldYieldRenderer } from './src/cardRenderer.js';
+import {
+    installHljsGuard,
+    uninstallHljsGuard,
+    createCardRenderer,
+    isFrontendHtmlBlock,
+    shouldYieldRenderer,
+    utf8ByteLength,
+    extractScreenTitle,
+    extractCleanCodeText,
+    isLpeNativeFrontendHtml,
+    extractUnfencedFrontendHtml,
+} from './src/cardRenderer.js';
 import {
     extractChoices,
     parseChoiceCommand,
@@ -120,6 +133,9 @@ const DEFAULT_SETTINGS = Object.freeze({
     enforceMatrixStepCap: true,
     allowTrackerProposals: true,
     autoAcceptTrackerProposals: false,
+    v2RuntimeEnabled: true,
+    v2EnableMvu: false,
+    legacyEjsOptIn: false,
     ejsEnabled: true,
     ejsEvalWorldInfo: true,
     ejsEvalPrompts: true,
@@ -131,7 +147,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     rendererSkipHljs: true,
     rendererMaxHtmlKb: 2048,
     rendererAllowExternalResources: false,
-    rendererAllowAutoSend: false,
+    rendererAllowAutoSend: true,
     rendererAutoYield: true,
     modelLibrary: Object.freeze({
         manifestUrl: DEFAULT_LIBRARY_MANIFEST_URL,
@@ -259,6 +275,14 @@ jQuery(() => {
     let workerStatus = { busy: false, runningLabel: null, waiting: 0 };
     let refreshTimer = null;
     let rendererTimer = null;
+    let cutover;
+    const activeStore = createCutoverStoreView({
+        get cutover() { return cutover; },
+        get v2Api() { return window.__lpeV2Api; },
+        fallbackStore: store, getContext: getContextSafe, emptyState,
+    });
+    let liveWidgetHost;
+    let legacyRendererActive = false;
     let chatEpoch = 0;
     let lastWiEntries = [];
     let appPopup = null;
@@ -295,6 +319,7 @@ jQuery(() => {
         if (!ta) return false;
         ta.value = String(text || '');
         ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.dispatchEvent(new Event('change', { bubbles: true }));
         ta.focus?.();
         return true;
     }
@@ -459,6 +484,19 @@ jQuery(() => {
         onFillInput: (text) => {
             fillChatComposer(text);
         },
+        canAutoSend: () => {
+            const ctx = getContextSafe();
+            const sendButton = document.getElementById('send_but');
+            return Boolean(
+                ctx?.chatId
+                && Array.isArray(ctx?.chat)
+                && ctx.chat.length > 0
+                && sendButton
+                && !sendButton.disabled
+                && sendButton.getAttribute('aria-disabled') !== 'true'
+                && document.body?.dataset?.generating !== 'true'
+            );
+        },
         onSubmitInput: (text, entry, { autoSend } = {}) => {
             if (autoSend) {
                 return fillChatComposer(text) && clickChatSend();
@@ -488,13 +526,196 @@ jQuery(() => {
 
     installHljsGuard(getSettings);
 
+    let forcedHugeV2Pres = new WeakSet();
+    const v2OversizedWraps = new Map();
+
+    function removeV2OversizedWrap(preEl) {
+        const rec = v2OversizedWraps.get(preEl);
+        if (!rec) return;
+        rec.wrapEl?.remove?.();
+        preEl?.classList?.remove?.('lpe-code-hidden');
+        v2OversizedWraps.delete(preEl);
+    }
+
+    function cleanupV2OversizedWraps(keepPres = null) {
+        for (const [preEl] of [...v2OversizedWraps]) {
+            if (!preEl?.isConnected || (keepPres && !keepPres.has(preEl))) {
+                removeV2OversizedWrap(preEl);
+            }
+        }
+    }
+
+    function restoreRawHtmlFallbacks(scopeEl = document) {
+        if (!scopeEl?.querySelectorAll) return;
+        for (const rawPre of [...scopeEl.querySelectorAll('pre.lpe-raw-html-source')]) {
+            rawPre.remove();
+        }
+        for (const hiddenChild of [...scopeEl.querySelectorAll('[data-lpe-raw-hidden="1"]')]) {
+            hiddenChild.removeAttribute('data-lpe-raw-hidden');
+            hiddenChild.hidden = false;
+        }
+    }
+
     function scheduleRendererRefresh(delay = 80, epoch = chatEpoch) {
         if (rendererTimer) clearTimeout(rendererTimer);
         rendererTimer = setTimeout(() => {
             rendererTimer = null;
             if (epoch !== chatEpoch) return;
-            cardRenderer.refreshAll();
+            refreshCardSurfaces();
         }, delay);
+    }
+
+    function refreshCardSurfaces() {
+        if (!cutover?.isActive()) {
+            restoreRawHtmlFallbacks();
+            cleanupV2OversizedWraps();
+            cutover?.refreshWidgets([]);
+            legacyRendererActive = true;
+            cardRenderer.refreshAll();
+            return;
+        }
+        if (legacyRendererActive) {
+            cardRenderer.teardownAll();
+            cardBridgeHost.unregisterAll();
+            legacyRendererActive = false;
+        }
+        if (typeof cutover.migrateLegacy === 'function') cutover.migrateLegacy();
+        seedEmbeddedCharacterInitVars();
+        const settings = getSettings();
+        if (!settings.rendererEnabled) {
+            restoreRawHtmlFallbacks();
+            cleanupV2OversizedWraps();
+            cutover.refreshWidgets([]);
+            return;
+        }
+        const yieldToExternal = shouldYieldRenderer(settings);
+        const chat = getContextSafe().chat || [];
+        const floors = Math.max(0, Number(settings.rendererDepth) || 0);
+        const limit = Math.max(64, Number(settings.rendererMaxHtmlKb) || 2048) * 1024;
+        const candidates = [];
+        const activeOversizedPres = new Set();
+
+        for (const node of document.querySelectorAll('#chat .mes[mesid]')) {
+            const index = Number(node.getAttribute('mesid'));
+            if (!Number.isSafeInteger(index) || !chat[index] || chat[index].is_user ||
+                (floors && index < chat.length - floors)) continue;
+            const mesTextEl = node.querySelector('.mes_text');
+            if (!mesTextEl) continue;
+
+            const nonSyntheticPres = [...mesTextEl.querySelectorAll('pre')]
+                .filter((p) => !p.classList.contains('lpe-raw-html-source'));
+            const hasRealFrontendPre = nonSyntheticPres.some((pre) => isFrontendHtmlBlock(extractCleanCodeText(pre)));
+            if (!hasRealFrontendPre) {
+                const msg = chat[index];
+                const rawText = (Array.isArray(msg.swipes) && msg.swipes[msg.swipe_id ?? 0] != null)
+                    ? msg.swipes[msg.swipe_id ?? 0]
+                    : msg.mes;
+                const rawHtml = extractUnfencedFrontendHtml(rawText);
+                if (rawHtml) {
+                    let rawPre = mesTextEl.querySelector('pre.lpe-raw-html-source');
+                    if (!rawPre) {
+                        rawPre = document.createElement('pre');
+                        rawPre.className = 'lpe-raw-html-source';
+                        const codeEl = document.createElement('code');
+                        rawPre.appendChild(codeEl);
+                        mesTextEl.appendChild(rawPre);
+                    }
+                    const codeEl = rawPre.querySelector('code') || rawPre;
+                    if (codeEl.textContent !== rawHtml) codeEl.textContent = rawHtml;
+                    for (const child of [...mesTextEl.children]) {
+                        if (child !== rawPre && !child.classList?.contains('lpe-card-frame-wrap') &&
+                            !child.hasAttribute('data-lpe-v2-folded') && !child.classList?.contains('lpe-card-confirm-bar')) {
+                            const txt = child.textContent || '';
+                            if (/<!DOCTYPE\s+html|<html\b|<head\b|<body\b|<style\b|<script\b/i.test(txt)) {
+                                child.setAttribute('data-lpe-raw-hidden', '1');
+                                child.hidden = true;
+                            }
+                        }
+                    }
+                } else {
+                    restoreRawHtmlFallbacks(mesTextEl);
+                }
+            } else {
+                restoreRawHtmlFallbacks(mesTextEl);
+            }
+
+            const pres = [...mesTextEl.querySelectorAll('pre')];
+            let slot = 0;
+            for (const pre of pres) {
+                const html = extractCleanCodeText(pre);
+                if (!html || !isFrontendHtmlBlock(html)) continue;
+                if (yieldToExternal && !isLpeNativeFrontendHtml(html)) continue;
+                const byteLen = utf8ByteLength(html);
+                const isForced = forcedHugeV2Pres.has(pre);
+                if (byteLen > limit && !isForced) {
+                    activeOversizedPres.add(pre);
+                    const existingRec = v2OversizedWraps.get(pre);
+                    const sourceOpen = Boolean(existingRec?.sourceOpen);
+                    pre.classList.toggle('lpe-code-hidden', !sourceOpen);
+                    if (!existingRec || !existingRec.wrapEl?.isConnected || existingRec.byteLen !== byteLen) {
+                        removeV2OversizedWrap(pre);
+                        const wrap = document.createElement('div');
+                        wrap.className = 'lpe-card-frame-wrap is-placeholder lpe-v2-oversized-wrap';
+                        const box = document.createElement('div');
+                        box.className = 'lpe-card-placeholder';
+                        const title = extractScreenTitle(html);
+                        const kb = (byteLen / 1024).toFixed(1);
+                        const textSpan = document.createElement('span');
+                        textSpan.className = 'lpe-card-ph-text';
+                        const icon = document.createElement('i');
+                        icon.className = 'fa-solid fa-shield-halved';
+                        const titleEl = document.createElement('b');
+                        titleEl.textContent = title;
+                        textSpan.append(icon, ' ', titleEl, ` — Oversized interactive screen (${kb} KB)`);
+                        const btns = document.createElement('span');
+                        btns.className = 'lpe-card-ph-btns';
+                        const loadBtn = document.createElement('button');
+                        loadBtn.type = 'button';
+                        loadBtn.className = 'lpe-mini-btn lpe-card-load-btn';
+                        loadBtn.textContent = 'Load Interactive Interface';
+                        loadBtn.addEventListener('click', () => {
+                            forcedHugeV2Pres.add(pre);
+                            refreshCardSurfaces();
+                        });
+                        const srcBtn = document.createElement('button');
+                        srcBtn.type = 'button';
+                        srcBtn.className = 'lpe-mini-btn lpe-card-src-btn';
+                        srcBtn.textContent = 'Show Source';
+                        srcBtn.addEventListener('click', () => {
+                            const rec = v2OversizedWraps.get(pre);
+                            if (!rec) return;
+                            rec.sourceOpen = !rec.sourceOpen;
+                            pre.classList.toggle('lpe-code-hidden', !rec.sourceOpen);
+                            srcBtn.textContent = rec.sourceOpen ? 'Hide Source' : 'Show Source';
+                        });
+                        btns.append(loadBtn, srcBtn);
+                        box.append(textSpan, btns);
+                        wrap.appendChild(box);
+                        pre.after(wrap);
+                        v2OversizedWraps.set(pre, { wrapEl: wrap, byteLen, sourceOpen: false });
+                    }
+                    slot++;
+                    continue;
+                }
+                removeV2OversizedWrap(pre);
+                let identity = null;
+                try {
+                    identity = cutover.resolveIdentity(index);
+                } catch {
+                    identity = null;
+                }
+                if (identity) {
+                    candidates.push({ identity, html, target: pre, mountId: 'lpe-inline:' + index + ':' + slot, isForced });
+                }
+                slot++;
+            }
+        }
+        cleanupV2OversizedWraps(activeOversizedPres);
+        const forcedCandidates = candidates.filter((c) => c.isForced).slice(-6);
+        const normalCandidates = candidates.filter((c) => !c.isForced).slice(-Math.max(0, 6 - forcedCandidates.length));
+        cutover.refreshWidgets([...normalCandidates, ...forcedCandidates].map(({ identity, html, target, mountId }) => ({
+            identity, html, target, mountId,
+        })));
     }
 
     function cancelScheduledRefreshes() {
@@ -510,17 +731,17 @@ jQuery(() => {
         function refreshHud() {
             refreshTimer = null;
             refreshAllHudCards({
-                store,
+                store: activeStore,
                 settings: getSettings(),
                 workerStatus,
                 onOpenEditor: (mesId, hudTab, charName = null) => {
                     const msg = (getContextSafe().chat || [])[mesId];
-                    const { seq } = getMessageStamp(msg);
+                    const { seq } = activeStore.resolveMessageStamp(msg, mesId);
                     if (appPopup) {
                         const target = mapHudTabToAppTab(hudTab);
                         appPopup.open({ tab: target.tab, sub: target.sub, seq, mesId, charName });
                     } else {
-                        openStateEditorModal({ store, seq, onSaved: () => scheduleHudRefresh(10) });
+                        openStateEditorModal({ store: activeStore, seq, onSaved: () => scheduleHudRefresh(10) });
                     }
                 },
                 onRetryMsg: (mesId) => processReply(mesId, 'manual-reread', { force: true }),
@@ -535,19 +756,19 @@ jQuery(() => {
                 },
                 onApproveProposal: (propId) => {
                     if (!propId) return;
-                    const nextState = approveTrackerProposal(store.getState(), propId);
-                    store.addUserEdit(nextState, { kind: 'snapshot' });
+                    const nextState = approveTrackerProposal(activeStore.getState(), propId);
+                    if (!activeStore.addUserEdit(nextState, { kind: 'snapshot' })) return;
                     window.toastr?.success?.(`Approved custom tracker "${propId}".`, DISPLAY_TITLE);
                     scheduleHudRefresh(10);
                 },
                 onDismissProposal: (propId) => {
                     if (!propId) return;
-                    const nextState = dismissTrackerProposal(store.getState(), propId);
-                    store.addUserEdit(nextState, { kind: 'snapshot' });
+                    const nextState = dismissTrackerProposal(activeStore.getState(), propId);
+                    if (!activeStore.addUserEdit(nextState, { kind: 'snapshot' })) return;
                     window.toastr?.info?.(`Dismissed tracker proposal "${propId}".`, DISPLAY_TITLE);
                     scheduleHudRefresh(10);
                 },
-                onToggleEntryDisabled: (mesId, nextDisabled) => {
+                onToggleEntryDisabled: cutover?.isActive() ? undefined : (mesId, nextDisabled) => {
                     const msg = (getContextSafe().chat || [])[mesId];
                     const { uid } = getMessageStamp(msg);
                     const swipe = typeof msg?.swipe_id === 'number' ? msg.swipe_id : 0;
@@ -579,6 +800,68 @@ jQuery(() => {
 
     function mergeDeltas(a = {}, b = {}) {
         return { ...a, ...b };
+    }
+
+    function requestStoryWorker({ settings, index, replyText, chatId, uid, tail, headerParsed, proseColors, previous }) {
+        return workerClient.enqueue(
+            { label: `Reading turn`, chatId, uid, blocksSend: true },
+            async ({ signal, send }) => {
+                // Rebuild prevState when our queued turn actually runs
+                const prevState = previous();
+                const { exchange, earlier } = buildExchangeAndEarlier(getContextSafe().chat || [], index, replyText);
+                const userName = getActiveUserName();
+                const isFirstTurn = Number(prevState?.world?.ct || 0) === 0;
+                const cardHints = isFirstTurn ? getActiveCharacterCardHint() : '';
+                const extraShapes = modelLibraryManager.getActiveCustomShapes();
+
+                if (settings.workerMode === 'split') {
+                    const msgs1 = buildWorkerMessages({
+                        prevState, exchange, earlier, receipt: tail.receipt, vent: tail.vent,
+                        headerParsed, proseColors, cardHints, userName, extraShapes, mode: 'split', part: 'spatial_entity',
+                    });
+                    const msgs2 = buildWorkerMessages({
+                        prevState, exchange, earlier, receipt: tail.receipt, vent: tail.vent,
+                        headerParsed, proseColors, cardHints, userName, extraShapes, mode: 'split', part: 'narrative_sim',
+                    });
+                    const r1 = await send(msgs1);
+                    if (signal.aborted) return { aborted: true };
+                    const r2 = await send(msgs2);
+                    if (signal.aborted) return { aborted: true };
+                    return { split: [r1.content, r2.content], meta: [r1, r2] };
+                }
+
+                const msgs = buildWorkerMessages({
+                    prevState, exchange, earlier, receipt: tail.receipt, vent: tail.vent,
+                    headerParsed, proseColors, cardHints, userName, extraShapes, mode: 'combined',
+                });
+                const res = await send(msgs);
+                return { combined: res.content, meta: [res] };
+            },
+        ).catch((err) => ({ error: extractErrorMessage(err) }));
+    }
+
+    async function runLiveClerk({ identity, index, replyText, envelope, previous }) {
+        const settings = getSettings();
+        const configured = settings.workerTransport === 'profile' ? settings.workerProfileId :
+            settings.workerBaseUrl && settings.workerModel;
+        if (!configured) return null;
+        const before = { ...emptyState(), ...storyProjection(previous) };
+        const prose = envelope.visibleText;
+        const headerParsed = parseTimeHeader(prose);
+        const proseColors = extractProseColors(prose);
+        const tail = { vent: envelope.lpeTail?.vent, receipt: Object.fromEntries(
+            (envelope.lpeTail?.receipt ?? []).map(({ name, value }) => [name, value])) };
+        const result = await requestStoryWorker({ settings, index, replyText, chatId: getContextSafe().chatId,
+            uid: identity.messageId, tail, headerParsed, proseColors, previous: () => before });
+        if (result?.aborted || result?.error) return { ok: false, code: 'WORKER_FAILED' };
+        const answers = result.split ?? [result.combined];
+        if (answers.some(answer => isWorkerRefusal(answer))) return { ok: false, code: 'WORKER_REFUSAL' };
+        const deltas = answers.map(answer => parseWorkerDelta(answer ?? '').delta);
+        if (deltas.some(delta => !delta || !Object.keys(delta).length)) return { ok: false, code: 'WORKER_INVALID' };
+        const merged = deltas.reduce((a, b) => mergeDeltas(a, b), {});
+        const next = applyDelta(before, merged, { isTurnAdvance: true, headerParsed, proseColors,
+            vent: tail.vent, receipt: tail.receipt, userName: getActiveUserName() }).state;
+        return clerkStoryCommands(before, next);
     }
 
     async function runWorkerExtractionForMessage(index, { force = false } = {}) {
@@ -641,41 +924,10 @@ jQuery(() => {
         });
         scheduleHudRefresh(10);
 
-        const jobRes = await workerClient.enqueue(
-            { label: `Reading turn`, chatId, uid: st.uid, blocksSend: true },
-            async ({ signal, send }) => {
-                // Rebuild prevState when our queued turn actually runs
-                const prevState = store.getStateAt(st.seq - 0.5);
-                const { exchange, earlier } = buildExchangeAndEarlier(getContextSafe().chat || [], index, replyText);
-                const userName = getActiveUserName();
-                const isFirstTurn = Number(prevState?.world?.ct || 0) === 0;
-                const cardHints = isFirstTurn ? getActiveCharacterCardHint() : '';
-                const extraShapes = modelLibraryManager.getActiveCustomShapes();
-
-                if (settings.workerMode === 'split') {
-                    const msgs1 = buildWorkerMessages({
-                        prevState, exchange, earlier, receipt: tail.receipt, vent: tail.vent,
-                        headerParsed, proseColors, cardHints, userName, extraShapes, mode: 'split', part: 'spatial_entity',
-                    });
-                    const msgs2 = buildWorkerMessages({
-                        prevState, exchange, earlier, receipt: tail.receipt, vent: tail.vent,
-                        headerParsed, proseColors, cardHints, userName, extraShapes, mode: 'split', part: 'narrative_sim',
-                    });
-                    const r1 = await send(msgs1);
-                    if (signal.aborted) return { aborted: true };
-                    const r2 = await send(msgs2);
-                    if (signal.aborted) return { aborted: true };
-                    return { split: [r1.content, r2.content], meta: [r1, r2] };
-                }
-
-                const msgs = buildWorkerMessages({
-                    prevState, exchange, earlier, receipt: tail.receipt, vent: tail.vent,
-                    headerParsed, proseColors, cardHints, userName, extraShapes, mode: 'combined',
-                });
-                const res = await send(msgs);
-                return { combined: res.content, meta: [res] };
-            },
-        ).catch((err) => ({ error: extractErrorMessage(err) }));
+        const jobRes = await requestStoryWorker({
+            settings, index, replyText, chatId, uid: st.uid, tail, headerParsed, proseColors,
+            previous: () => store.getStateAt(st.seq - 0.5),
+        });
 
         // Verify message/swipe/chat wasn't swapped or deleted while worker ran
         const ctxNow = getContextSafe();
@@ -769,6 +1021,22 @@ jQuery(() => {
         const chat = getContextSafe().chat || [];
         const target = typeof index === 'number' && index >= 0 ? index : chat.length - 1;
         if (target < 0 || !chat[target] || chat[target].is_user) return;
+        if (cutover?.isActive()) {
+            const msg = chat[target];
+            const swipe = msg.swipe_id ?? 0;
+            const text = () => Array.isArray(msg.swipes) ? msg.swipes[swipe] ?? msg.mes : msg.mes;
+            const chatId = getContextSafe().chatId;
+            const receipt = await cutover.onProcessReply({ index: target, swipe, replyText: text(),
+                currentText: () => {
+                    const ctx = getContextSafe();
+                    return ctx.chatId === chatId && ctx.chat?.[target] === msg && (msg.swipe_id ?? 0) === swipe ? text() : undefined;
+                },
+                runClerk: runLiveClerk, force,
+            });
+            if (receipt.ok) scheduleHudRefresh(20);
+            else if (receipt.code?.startsWith('WORKER_')) window.toastr?.warning?.('Clerk did not accept this turn.', DISPLAY_TITLE);
+            return;
+        }
         await runWorkerExtractionForMessage(target, { force });
     }
 
@@ -784,6 +1052,7 @@ jQuery(() => {
         onReplyRetrying: () => {
             cancelPendingAccept();
             lastReceivedInfo = null;
+            cutover?.cancel('RETRYING');
         },
     });
 
@@ -821,7 +1090,9 @@ jQuery(() => {
         const settings = getSettings();
         if (!settings.enabled || !data || !Array.isArray(data.chat)) return;
         const ctx = getContextSafe();
-        const res = transformPromptMessages(data.chat, {
+        const usingV2 = cutover?.isActive();
+        const composed = usingV2 && cutover.onPromptReady(data);
+        const res = usingV2 ? { active: false } : transformPromptMessages(data.chat, {
             enabled: settings.enabled,
             forceActive: settings.forceActive,
             presetName: getCurrentPresetName(),
@@ -835,13 +1106,14 @@ jQuery(() => {
         if (res.active) {
             console.debug(`${LOG_PREFIX} Prompt prepared: stripped=${res.strippedCount}, injected=${res.injected}, chars=${res.snapshotChars}`);
         }
-        if (settings.ejsEnabled !== false && settings.ejsEvalPrompts !== false) {
+        if ((!usingV2 || composed) && settings.ejsEvalPrompts !== false && shouldRunLegacyEjs(settings)) {
             const ejsRes = evaluatePromptMessagesEjs(data.chat, {
                 enabled: true,
                 autoYield: settings.ejsAutoYield !== false,
-                state: store.getState(),
-                cardVars: store.getCardVars(),
+                state: usingV2 ? window.__lpeApi.getState() : store.getState(),
+                cardVars: usingV2 ? window.__lpeV2Api.read(cutover.resolveIdentity(), 'swipe', '/card_vars') : store.getCardVars(),
                 setCardVar: (path, val) => {
+                    if (usingV2) return false;
                     const wr = store.setCardVar(path, val);
                     if (wr?.ok) cardBridgeHost.broadcastVars(store.getCardVars());
                     return Boolean(wr?.ok);
@@ -873,18 +1145,21 @@ jQuery(() => {
                 content: e?.content || '',
             }));
 
-            const initVars = tryParseInitVarsFromEntries(allEntries);
+            const usingV2 = cutover?.isActive();
+            if (usingV2) cutover.onWorldInfo(allEntries);
+            const initVars = usingV2 ? null : tryParseInitVarsFromEntries(allEntries);
             if (initVars && store.seedCardVarsIfEmpty(initVars)) {
                 cardBridgeHost.broadcastVars(store.getCardVars());
             }
 
-            if (settings.ejsEnabled === false || settings.ejsEvalWorldInfo === false || shouldYieldEjs(settings)) {
+            if (settings.ejsEvalWorldInfo === false || shouldYieldEjs(settings) || !shouldRunLegacyEjs(settings)) {
                 return;
             }
             const ctx = getContextSafe();
-            const curState = store.getState();
+            const curState = usingV2 ? window.__lpeApi.getState() : store.getState();
             const frozenState = buildReadOnlyLpeSnapshot(curState);
-            const cardVars = store.getCardVars();
+            const active = usingV2 && cutover.resolveIdentity();
+            const cardVars = usingV2 ? (active ? window.__lpeV2Api.read(active, 'swipe', '/card_vars') : {}) : store.getCardVars();
 
             for (const entry of allEntries) {
                 if (!entry || typeof entry.content !== 'string') continue;
@@ -911,6 +1186,7 @@ jQuery(() => {
 
     // Send guard (wait up to 30s if worker still reading last turn) + retry lifecycle
     eventSource.on(event_types.GENERATION_STARTED, async (genType, params, dryRun) => {
+        cutover?.onGenerationStarted(genType, params, dryRun);
         if (!dryRun && genType !== 'quiet') {
             cancelPendingAccept();
             const pending = workerClient.getPendingPromise();
@@ -961,30 +1237,38 @@ jQuery(() => {
         eventSource.on(event_types.GENERATION_STOPPED, () => {
             cancelPendingAccept();
             lastReceivedInfo = null;
+            if (cutover?.isActive()) {
+                cutover.cancel('STOPPED');
+                workerClient.stopAll();
+            }
             retryRuntime.onGenerationStopped();
         });
     }
 
     // Store lifecycle & swipe/edit/delete sync
     eventSource.on(event_types.MESSAGE_SWIPED, (mesId) => {
-        store.onSwiped(mesId);
+        cutover?.cancel('STALE_SWIPE');
+        if (!cutover?.isActive()) store.onSwiped(mesId);
         mountChoiceBars();
         scheduleHudRefresh(50);
     });
     if (event_types.MESSAGE_SWIPE_DELETED) {
         eventSource.on(event_types.MESSAGE_SWIPE_DELETED, (data) => {
             if (data && typeof data.messageId === 'number') {
-                store.onSwipeDeleted(data.messageId, data.swipeId);
+                cutover?.cancel('STALE_SWIPE');
+                if (!cutover?.isActive()) store.onSwipeDeleted(data.messageId, data.swipeId);
             }
             scheduleHudRefresh(50);
         });
     }
     eventSource.on(event_types.MESSAGE_DELETED, () => {
-        store.reconcile();
+        cutover?.cancel('STALE_BRANCH');
+        if (!cutover?.isActive()) store.reconcile();
         scheduleHudRefresh(50);
     });
     eventSource.on(event_types.MESSAGE_EDITED, () => {
-        store.reconcile();
+        cutover?.cancel('STALE_TEXT');
+        if (!cutover?.isActive()) store.reconcile();
         mountChoiceBars();
         scheduleHudRefresh(50);
     });
@@ -1024,6 +1308,8 @@ jQuery(() => {
         retryRuntime.syncButtons();
         syncSettingsUI(getSettings());
         const cur = getSettings();
+        if (!cutover?.isActive()) { cutover?.cancel('V1_FALLBACK'); cutover?.refreshWidgets([]); }
+        if (!cur.rendererEnabled) cutover?.refreshWidgets([]);
         syncInstalledExternalShapes(cur.modelLibrary?.installed);
         applyReadingFont(cur);
         if (!cur.enabled || !cur.rendererEnabled || shouldYieldRenderer(cur)) {
@@ -1065,7 +1351,7 @@ jQuery(() => {
     }
 
     appPopup = createLpeAppPopup({
-        store,
+        store: activeStore,
         getSettings,
         saveSettings,
         getContextSafe,
@@ -1094,11 +1380,14 @@ jQuery(() => {
 
     function seedEmbeddedCharacterInitVars() {
         const ctxNow = getContextSafe();
-        if (!ctxNow?.chatId) return false;
+        if (!ctxNow?.chatId && !ctxNow?.getCurrentChatId?.() && !ctxNow?.chatMetadata && !(ctxNow?.chat?.length > 0)) {
+            return false;
+        }
         const chId = Number(ctxNow.characterId);
         const activeChar = Number.isFinite(chId) && Array.isArray(ctxNow.characters) ? ctxNow.characters[chId] : null;
         const embeddedEntries = activeChar?.data?.character_book?.entries;
         if (!embeddedEntries) return false;
+        if (cutover?.isActive()) return cutover.seedInitVars(embeddedEntries)?.ok === true;
         const initVars = tryParseInitVarsFromEntries(embeddedEntries);
         if (!initVars || !store.seedCardVarsIfEmpty(initVars)) return false;
         cardBridgeHost.broadcastVars(store.getCardVars());
@@ -1107,8 +1396,11 @@ jQuery(() => {
 
     eventSource.on(event_types.CHAT_CHANGED, () => {
         const myEpoch = ++chatEpoch;
+        cutover?.onChatChanged();
         cancelPendingAccept();
         cancelScheduledRefreshes();
+        forcedHugeV2Pres = new WeakSet();
+        cleanupV2OversizedWraps();
         lastReceivedInfo = null;
         lastWiEntries = [];
         cardRenderer.teardownAll();
@@ -1117,13 +1409,15 @@ jQuery(() => {
         const chatAtEvent = getContextSafe().chatId;
         workerClient.stopForOtherChats(chatAtEvent);
         appPopup?.syncChrome?.();
+        setTimeout(() => { if (myEpoch === chatEpoch) refreshCardSurfaces(); }, 25);
         setTimeout(() => {
             if (myEpoch !== chatEpoch) return;
-            store.reconcile();
+            if (cutover?.isActive()) cutover.migrateLegacy();
+            else store.reconcile();
             seedEmbeddedCharacterInitVars();
             // Auto-import once when opening an existing classic chat containing <internal_states>
             const chat = getContextSafe().chat || [];
-            if (!store.hasState() && chat.some((m) => /<internal_states>/i.test(String(m?.mes || '')))) {
+            if (!cutover?.isActive() && !store.hasState() && chat.some((m) => /<internal_states>/i.test(String(m?.mes || '')))) {
                 const n = store.importFromChat();
                 if (n > 0) window.toastr?.info?.(`Imported ${n} existing state turn(s) into LPE external store.`, DISPLAY_TITLE);
             }
@@ -1133,13 +1427,16 @@ jQuery(() => {
             scheduleRendererRefresh(80, myEpoch);
             installChoiceDelegation();
             setTimeout(() => { if (myEpoch === chatEpoch) mountChoiceBars(); }, 300);
+            setTimeout(() => { if (myEpoch === chatEpoch) refreshCardSurfaces(); }, 450);
         }, 250);
     });
 
     for (const evt of [
+        event_types.CHAT_LOADED,
         event_types.CHARACTER_MESSAGE_RENDERED,
         event_types.USER_MESSAGE_RENDERED,
         event_types.MESSAGE_UPDATED,
+        event_types.MESSAGE_SWIPED,
         event_types.MORE_MESSAGES_LOADED,
     ]) {
         if (evt) eventSource.on(evt, () => {
@@ -1173,7 +1470,7 @@ jQuery(() => {
                 if (appPopup) {
                     appPopup.open({ tab: 'overview' });
                 } else {
-                    openStateEditorModal({ store, onSaved: () => scheduleHudRefresh(10) });
+                    openStateEditorModal({ store: activeStore, onSaved: () => scheduleHudRefresh(10) });
                 }
             },
             onPreviewPrompt: () => {
@@ -1182,7 +1479,7 @@ jQuery(() => {
                     return;
                 }
                 const ctx = getContextSafe();
-                const xml = serializeInternalStates(store.getState(), {
+                const xml = serializeInternalStates(activeStore.getState(), {
                     scoped: getSettings().scoped !== false,
                     recentText: recentStoryText(ctx.chat || []),
                     includeVent: false,
@@ -1203,9 +1500,12 @@ jQuery(() => {
             onSettingsChanged: handleSettingsChanged,
         });
         syncSettingsUI(getSettings());
+        scheduleRendererRefresh(120);
+        try {
+            window.dispatchEvent?.(new CustomEvent('lpe:control-center-ready'));
+        } catch { /* ignore */ }
     }
 
-    wireUi();
     if (event_types.APP_READY) {
         eventSource.on(event_types.APP_READY, () => {
             installHljsGuard(getSettings);
@@ -1215,7 +1515,14 @@ jQuery(() => {
         });
     }
 
+    let disposeV2;
     const disposeAll = () => {
+        appPopup?.dispose?.();
+        restoreRawHtmlFallbacks();
+        cleanupV2OversizedWraps();
+        cutover?.dispose();
+        liveWidgetHost?.dispose();
+        disposeV2?.();
         cancelPendingAccept();
         cancelScheduledRefreshes();
         cardRenderer.teardownAll();
@@ -1230,7 +1537,7 @@ jQuery(() => {
         if (!name) return { ok: false, error: 'missing-name' };
         const userName = getActiveUserName();
         if (isPlayerPersonaName(name, userName)) return { ok: false, error: 'player-persona' };
-        const before = store.getState();
+        const before = activeStore.getState();
         if (!before) return { ok: false, error: 'no-state' };
         const key = normalizeNameKey(name);
         const isOnscreen = Array.isArray(before.onscreen)
@@ -1304,21 +1611,22 @@ jQuery(() => {
             });
         }
 
-        const entry = store.addUserEdit(next, { kind: 'snapshot', ctx: { userName, isTurnAdvance: false } });
+        const entry = activeStore.addUserEdit(next, { kind: 'snapshot', ctx: { userName, isTurnAdvance: false } });
         if (!entry) return { ok: false, error: 'no-active-state' };
         let after;
         try {
-            after = store.getState();
+            after = activeStore.getState();
         } catch (error) {
-            try { store.removeUserEntry(entry.id); } catch { /* ignore */ }
+            try { if (!cutover?.isActive()) store.removeUserEntry(entry.id); } catch { /* ignore */ }
             return { ok: false, error: 'state-apply-failed', detail: String(error?.message || error) };
         }
         const entity = after?.entity_state?.find((e) => normalizeNameKey(e?.name) === key) || null;
         if (!entity) {
-            try { store.removeUserEntry(entry.id); } catch { /* ignore */ }
+            try { if (!cutover?.isActive()) store.removeUserEntry(entry.id); } catch { /* ignore */ }
             return { ok: false, error: 'promotion-not-applied' };
         }
         try { appPopup?.syncChrome?.(); } catch { /* ignore */ }
+        if (cutover?.isActive()) scheduleHudRefresh(10);
         return { ok: true, entity, presence: isOnscreen ? 'onscreen' : 'offscreen' };
     };
 
@@ -1334,15 +1642,49 @@ jQuery(() => {
     window.__lpeApi = {
         version: 1,
         getState: () => {
-            try { return store.getState(); } catch { return null; }
+            try {
+                return activeStore.getState();
+            } catch { return null; }
         },
         hasState: () => {
-            try { return store.hasState(); } catch { return false; }
+            try { return activeStore.hasState(); } catch { return false; }
         },
         getUserName: () => getActiveUserName(),
         promoteEntity: promoteNamedEntity,
+        registerRailAction: appPopup.registerRailAction,
+        unregisterRailAction: appPopup.unregisterRailAction,
+        syncRailExtensions: appPopup.syncRailExtensions,
+        registerPanel: appPopup.registerPanel,
+        unregisterPanel: appPopup.unregisterPanel,
+        notifyPanelOpened: appPopup.notifyPanelOpened,
+        bringPanelToFront: appPopup.bringPanelToFront,
+        registerControlCenterTab: appPopup.registerControlCenterTab,
+        unregisterControlCenterTab: appPopup.unregisterControlCenterTab,
+        openControlCenter: appPopup.openControlCenter,
     };
 
+    liveWidgetHost = createCutoverWidgetHost({
+        window, document, getApi: () => window.__lpeV2Api,
+        isEnabled: () => cutover?.isActive() && getSettings().rendererEnabled !== false,
+        getSettings,
+        stageInput: text => fillChatComposer(text),
+        notify: (text, level) => (window.toastr?.[level] || window.toastr?.info)?.(text, DISPLAY_TITLE, { escapeHtml: true }),
+        submitInput: text => fillChatComposer(text) && clickChatSend(),
+    });
+    disposeV2 = installV2({
+        target: window, getContext: getContextSafe, saveSettings: saveSettingsDebounced, saveChat: saveChatDebounced,
+        onHostError: () => console.warn('[LPE v2] Kernel storage or lifecycle operation failed.'), widgets: liveWidgetHost.widgets,
+    });
+    try {
+        cutover = createCutoverController({ v2Api: window.__lpeV2Api, getSettings, getContext: getContextSafe,
+            parseInitVars: tryParseInitVarsFromEntries, placeWidget: liveWidgetHost.placeWidget,
+            parseSnapshot: raw => parseInternalStates(raw, { partial: true })
+                || parseInternalStates('<internal_states>' + raw + '</internal_states>', { partial: true }),
+        });
+    } catch {
+        console.warn('[LPE v2] Cutover initialization failed. Using the v1 runtime.');
+    }
     window.__lpeDispose = disposeAll;
     window.__vexaStateEngineDispose = disposeAll;
+    wireUi();
 });

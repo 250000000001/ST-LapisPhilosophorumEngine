@@ -37,12 +37,24 @@ node scripts/verify-ejs-headless.mjs "./migrated.png" --json
 
 Follow the six-step playbook for EJS, World Info, frontend reintegration, and the isolated live check. [Migration workflow](migration/MIGRATION_WORKFLOW.md)
 
-## For AI Agents
+## First-playable workflow for creators and agents
 
-- Record every atomic variable rename in the plan and update seeds, lookups, writes, macros, and triggers together.
-- Preserve entry matching flags and card metadata. Follow each UI manifest pointer back to its editable part.
-- Build every panel and exercise the strict sandbox. Report the audit blocker count and EJS pass count before the isolated Turn 0–2 check.
-- Use only the Test-playground SillyTavern instance on port `8010` for live checks.
+Keep a short blueprint in your authoring notes before expanding the card, panel, or HUD.
+
+- [ ] Define one opening scene, one meaningful player action, and one observable state change. Use the native HUD where it meets the need, or scope the first playable to one embedded panel.
+- [ ] List the required World Info entries, variable paths and owners, and observable acceptance checks for Turns 0–2. Put extra routes, panels, trackers, and polish in a backlog. Reopen agreed scope only when an acceptance requirement changes.
+- [ ] Open a bounded subtask only for a concrete blocker. Record its expected result and retry limit. Return to the parent stage after it passes, or record the unresolved blocker and the decision needed when the limit is reached. Retry only with new evidence. Stop expanding the build once the agreed gates pass.
+
+### Stage handoffs
+
+1. **Worldbook & Variables.** Hand off the opening, focused World Info entries, and seeded `card_vars` paths with defaults. For each conditional entry, record a trigger and a nearby case that should stay quiet. Prevent further recursion where a matched entry should end the chain. In migrations, preserve entry matching flags and card metadata, and update renamed keys across seeds, lookups, writes, macros, and triggers together. [EJS and variables](../../docs/card-adaptation/02-ejs-and-variables.md)
+2. **State & Clerk Contract.** Hand off a before/action/after example with one owner per changing fact. The story model emits prose and the compact `<lpe_tail>` with its `<lpe_receipt>`. LPE Clerk extracts changed JSON fields and LPE reducers apply native state for the HUD. Keep card-only mechanics in `card_vars`. [State ownership and runtime contract](../../docs/card-adaptation/01-overview-and-offloading.md)
+3. **Sandboxed UI via `window.LPECard`.** Build from this template and hand off the bundled HTML, its greeting or regex placement, and preview results. Follow the UI manifest pointer when migrating. In the `sandbox="allow-scripts"` iframe, read the gameplay snapshot, write explicit `card_vars` paths, and exercise `submitInput` with host confirmation. Preview every included panel with mock data, including narrow layout and stable resizing. [Frontend bridge](../../docs/card-adaptation/03-frontend-and-bridge.md)
+4. **Verification.** Run `node scripts/audit-card.mjs "<card.png>"` and `node scripts/verify-ejs-headless.mjs "<card.png>" --json` on the same final artifact. Require zero audit blockers and all checked EJS templates to pass. Record the counts and how warnings were handled. Then use only the Test-playground SillyTavern on port `8010` to verify Turn 0 seeding and sandbox rendering, Turn 1 trigger, action, Clerk and HUD behavior, and Turn 2 swipe and reload persistence. Keep External Resources and Auto-send off, record live results, and stop spawned processes afterward. [Audit and isolated live check](../../docs/card-adaptation/04-audit-and-testing.md)
+
+External agent harnesses and skills belong in the authoring environment. Keep their hooks, configuration, and orchestration out of the card and LPE runtime. The packaged card uses LPE's native state processing and scoped iframe bridge.
+
+Workflow inspiration from [LiarMTTT/TavernWeave](https://github.com/LiarMTTT/TavernWeave) (PolyForm Noncommercial 1.0.0).
 
 ## Credits & Inspiration
 

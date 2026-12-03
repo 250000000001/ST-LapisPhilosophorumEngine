@@ -9,6 +9,7 @@
 
 import { LPE_THEMES, LPE_STYLES, PALETTE, isEmptySentinel } from './schema.js';
 import { serializeInternalStates } from './parser.js';
+import { findLeakedStateBlocks, findStateControlBlocks, isStateControlTag } from './stateLeak.js';
 import { getMessageStamp } from './store.js';
 import { renderAtlasTab, bindAtlasSvgControls } from './atlasSvg.js';
 import { bindPolyOrbitControls, observePolyViewports } from './polyCss3d.js';
@@ -419,59 +420,100 @@ function applyThemeVars($card, themeName) {
 }
 
 /**
- * Hide any un-regexed <lpe_tail> or legacy <vexa_tail> text inside .mes_text surgically WITHOUT calling `.html(...)`
- * or mutating msg.mes — preserves live sandboxed card iframes, listeners, and code blocks.
+ * Hide engine metadata in the rendered message while preserving live code and card DOM.
  */
 export function hideLpeTailInMessageEl($mesText) {
-    const rootEl = $mesText && ($mesText[0] || ($mesText.nodeType ? $mesText : null));
-    if (!rootEl) return;
+    const root = $mesText && ($mesText[0] || ($mesText.nodeType ? $mesText : null));
+    if (!root) return;
+    const hidden = 'lpe-hidden-tail';
+    const protectedTags = new Set(['pre', 'code', 'iframe', 'script', 'style', 'textarea']);
+    const blockTags = new Set(['article', 'blockquote', 'div', 'li', 'ol', 'p', 'section', 'table', 'tr', 'ul']);
+    const ownerDoc = root.ownerDocument;
 
-    const SKIP_TAGS = new Set(['PRE', 'CODE', 'IFRAME', 'SCRIPT', 'STYLE', 'TEXTAREA']);
-    const isProtected = (node) => {
-        for (let cur = node; cur && cur !== rootEl; cur = cur.parentElement) {
-            if (SKIP_TAGS.has(cur.tagName)) return true;
-            if (cur.classList?.contains('lpe-card-frame-wrap') || cur.classList?.contains('lpe-code-fold-toggle')) {
-                return true;
+    if (!ownerDoc?.createElement) {
+        for (const paragraph of root.querySelectorAll('p')) {
+            const text = String(paragraph.textContent || '');
+            const ranges = [...findStateControlBlocks(text), ...findLeakedStateBlocks(text, { includeReceipts: true })];
+            if (ranges.some(({ start, end }) => !text.slice(0, start).trim() && !text.slice(end).trim())) {
+                paragraph.classList.add(hidden);
             }
         }
-        return false;
-    };
-
-    // Hide semantic custom tags (<lpe_tail>, <lpe_receipt>, legacy <vexa_*>, <state:vent>) directly via class
-    for (const sel of ['lpe_tail', 'lpe_receipt', 'vexa_tail', 'vexa_receipt', 'state\\:vent']) {
-        try {
-            for (const el of rootEl.querySelectorAll(sel)) {
-                if (!isProtected(el)) el.classList.add('lpe-hidden-tail');
-            }
-        } catch {
-            // Ignore selector edge cases
-        }
+        return;
     }
 
-    // Hide sanitized plain-text tail paragraphs (<p>world_sim: ...</p> etc.)
-    for (const p of rootEl.querySelectorAll('p')) {
-        if (isProtected(p)) continue;
-        const txt = String(p.textContent || '').replace(/\u2800/g, ' ').trim();
-        if (/^(?:world_sim:|chekhov:|arc:|ooc:|tracker_propose:|<(?:lpe|vexa)_tail>|<(?:lpe|vexa)_receipt>|<state:vent>)/i.test(txt)) {
-            p.classList.add('lpe-hidden-tail');
-        }
+    const parts = [];
+    const segments = [];
+    const forced = [];
+    let length = 0;
+    function append(text, node, hide) {
+        if (!text) return;
+        const start = length;
+        length += text.length;
+        parts.push(text);
+        if (node) segments.push({ node, start, end: length });
+        if (hide) forced.push({ start, end: length });
     }
 
-    // Strip escaped or unparsed <lpe_tail> / <vexa_tail> inside leaf text nodes only
-    const ownerDoc = rootEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
-    const filter = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
-    if (ownerDoc && typeof ownerDoc.createTreeWalker === 'function') {
-        const walker = ownerDoc.createTreeWalker(rootEl, filter);
-        let textNode = walker.nextNode();
-        while (textNode) {
-            const val = textNode.nodeValue;
-            if (val && /<(?:lpe|vexa)_tail\b/i.test(val) && !isProtected(textNode.parentElement)) {
-                const cleaned = val
-                    .replace(/<(?:lpe|vexa)_tail\b[^>]*>[\s\S]*?<\/(?:lpe|vexa)_tail\s*>\s*(?:<!--[\s\u2800]*GFX_END[\s\u2800]*-->)?/gi, '')
-                    .replace(/<(?:lpe|vexa)_tail\b[^>]*>[\s\S]*$/i, '');
-                if (cleaned !== val) textNode.nodeValue = cleaned;
+    function collect(node, hide = false) {
+        if (node.nodeType === 3) {
+            append(node.nodeValue, node, hide);
+            return;
+        }
+        if (node.nodeType !== 1) return;
+        const tag = (node.localName ?? node.tagName).toLowerCase();
+        if (protectedTags.has(tag) || node.classList.contains('lpe-card-frame-wrap')
+            || node.classList.contains('lpe-code-fold-toggle')) {
+            append('\n\0\n');
+            return;
+        }
+        if (node.classList.contains(hidden)) return;
+        if (isStateControlTag(tag)) {
+            if (!node.querySelector?.('pre, code, iframe, script, style, textarea, .lpe-card-frame-wrap, .lpe-code-fold-toggle')) {
+                node.classList.add(hidden);
+                append('\n');
+                return;
             }
-            textNode = walker.nextNode();
+            hide = true;
+        }
+        if (tag === 'br') {
+            append('\n', node, hide);
+            return;
+        }
+        if (blockTags.has(tag)) append('\n');
+        for (const child of node.childNodes) collect(child, hide);
+        if (blockTags.has(tag)) append('\n');
+    }
+
+    for (const child of root.childNodes) collect(child);
+    const text = parts.join('');
+    const ranges = [];
+    const matches = [...forced, ...findStateControlBlocks(text), ...findLeakedStateBlocks(text, { includeReceipts: true })]
+        .sort((a, b) => a.start - b.start);
+    for (const match of matches) {
+        const previous = ranges.at(-1);
+        if (previous && match.start <= previous.end) previous.end = Math.max(previous.end, match.end);
+        else ranges.push(match);
+    }
+
+    let rangeIndex = 0;
+    for (const { node, start, end } of segments) {
+        while (ranges[rangeIndex]?.end <= start) rangeIndex++;
+        const hits = [];
+        for (let i = rangeIndex; ranges[i]?.start < end; i++) hits.push(ranges[i]);
+        if (!hits.length) continue;
+        if (node.nodeType === 1) {
+            node.classList.add(hidden);
+            continue;
+        }
+        for (const range of hits.reverse()) {
+            const from = Math.max(0, range.start - start);
+            const to = Math.min(end, range.end) - start;
+            if (to < node.nodeValue.length) node.splitText(to);
+            const leaked = from ? node.splitText(from) : node;
+            const span = ownerDoc.createElement('span');
+            span.classList.add(hidden);
+            leaked.parentNode.insertBefore(span, leaked);
+            span.append(leaked);
         }
     }
 }
@@ -503,7 +545,7 @@ function refreshSingleHudCard($mes, ctx) {
     const $mesText = $mes.find('.mes_text').first();
     hideLpeTailInMessageEl($mesText);
 
-    const { uid, seq } = getMessageStamp(msg);
+    const { uid, seq } = typeof store.resolveMessageStamp === 'function' ? store.resolveMessageStamp(msg, mesId) : getMessageStamp(msg);
     const swipe = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
     const entry = uid ? store.getEntryFor(uid, swipe) : null;
     const step = uid ? store.getStep(uid, tl) : null;
